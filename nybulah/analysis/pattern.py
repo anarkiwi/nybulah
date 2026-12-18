@@ -11,7 +11,7 @@ import dataclasses
 
 import numba
 import numpy as np
-from vagrant_moses.images.capture import _hidden
+from vagrant_moses.images.capture import hidden_syncs
 from vagrant_moses.images.cycle import (
     DEFAULT_ALPHA,
     UNMEASURED_TOLERANCE,
@@ -580,7 +580,7 @@ def capture_bits(cap):
     data = np.asarray(cap.data, np.uint8)[: cap.valid_bytes]
     keep = cap.positions < cap.valid_bytes
     pos = cap.positions[keep]
-    ends, _, extra = _hidden(to_bits(data), pos, cap.sync_bits[keep])
+    ends, _, extra = hidden_syncs(to_bits(data), pos, cap.sync_bits[keep])
     lead = SYNC_MIN_BITS if cap.start == "sync" else 0
     cum = np.concatenate(([0], np.cumsum(extra)))
 

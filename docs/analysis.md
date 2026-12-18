@@ -176,10 +176,10 @@ to times. What is measured depends on the source:
 
 | source | transitions | time of each cell | `timing` |
 |---|---|---|---|
-| SCP, KryoFlux | measured | measured at every transition (16 MHz clock) | `flux` |
+| SCP, KryoFlux, P64 | measured | measured at every transition (16 MHz clock) | `flux` |
 | captures with a TB pass | decoded bits, placed at their cell | measured per latched byte, within its arrival window | `tb` |
 | G64 with a speed map | decoded bits | the image's density per byte | `zones` |
-| other bit sources (NIB, G64, D64, P64, TS-only and streamed captures) | decoded bits | one revolution in 200 ms (300 rpm) | `track` |
+| other bit sources (NIB, G64, D64, TS-only and streamed captures) | decoded bits | one revolution in 200 ms (300 rpm) | `track` |
 
 A bit-source transition sits at the start of its cell, where the read circuit
 (`vagrant_moses.images.p64`) restarts its cell counter. Angle 0 is the index where there

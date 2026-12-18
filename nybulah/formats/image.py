@@ -12,7 +12,7 @@ import numpy as np
 from tqdm import tqdm
 from vagrant_moses.images.capture import framed_capture, segments
 from vagrant_moses.images.convert import (
-    _score,
+    score_cycle,
     d64_to_g64,
     g64_to_d64,
     revolution_bytes,
@@ -39,7 +39,7 @@ from vagrant_moses.images.p64 import (
     decode_flux,
     estimate_zone,
     read_p64,
-    read_track,
+    read_track_flux,
     track_from_bits,
 )
 from vagrant_moses.images.sector import SectorError, decode_track, sync_headers
@@ -125,7 +125,7 @@ def revolution(capture):
 def best_revolution(captures, key):
     """``(capture, bits, cycle)``: fewest sector errors, then highest repetition."""
     reads = [(cap, *revolution(cap)) for cap in captures]
-    return min(reads, key=lambda r: _score(r[1], r[2], key))
+    return min(reads, key=lambda r: score_cycle(r[1], r[2], key))
 
 
 def header_track(bits):
@@ -256,10 +256,11 @@ def from_p64(p64, revolutions=P64_WEAK_REVOLUTIONS, rng=0):
     """Decode P64 pulses; tracks with weak pulses read ``revolutions`` times."""
     image = DiskImage("p64", source=p64)
     for key, track in p64.tracks.items():
-        bits, index, zone = read_track(track, revolutions, rng)
+        bits, index, zone, times, ticks = read_track_flux(track, revolutions, rng)
         image.tracks[key] = [
-            Capture(bits, zone, index is None, index=index, strengths=track.strengths)
+            Capture(bits, zone, index is None, index, flux=times, flux_index=ticks)
         ]
+        image.tracks[key][0].strengths = track.strengths
     return image
 
 

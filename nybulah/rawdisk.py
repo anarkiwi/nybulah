@@ -3,7 +3,7 @@ to the drive's revolution and verified by re-capture."""
 
 import numpy as np
 from tqdm import tqdm
-from vagrant_moses.images.convert import _score
+from vagrant_moses.images.convert import score_cycle
 from vagrant_moses.images.cycle import (
     MEASURED_TOLERANCE,
     TrackKind,
@@ -49,7 +49,7 @@ def raw_jobs(tracks, sides=(0,), halftracks=False):
 
 def _clean(cap, key):
     """A capture whose revolution repeats and decodes without sector errors."""
-    return _score(*revolution(cap), key)[:2] == (TrackKind.FORMATTED, 0)
+    return score_cycle(*revolution(cap), key)[:2] == (TrackKind.FORMATTED, 0)
 
 
 def read_raw(nib, jobs, retries=2, archive=None, progress=True):

@@ -12,7 +12,7 @@ import numpy as np
 from numba import njit
 from vagrant_moses.images.crc import SYNC3, TABLE, crc16
 from vagrant_moses.images.mfm import (
-    _WEIGHTS,
+    WEIGHTS,
     A1,
     BIT_RATE,
     C2,
@@ -35,8 +35,8 @@ from vagrant_moses.images.mfm import (
     WRITE_CRC,
     Flag,
     MfmTrack,
-    _build,
-    _layout_flags,
+    build_track,
+    layout_flags,
     cells,
     decode_track,
     sector_size,
@@ -57,7 +57,7 @@ def size_code(size):
 
 def _words(c):
     """The 16-cell word starting at each cell of ``c``."""
-    return np.lib.stride_tricks.sliding_window_view(c, 16) @ _WEIGHTS
+    return np.lib.stride_tricks.sliding_window_view(c, 16) @ WEIGHTS
 
 
 def false_syncs(data, prev=0):
@@ -116,7 +116,7 @@ def decode_ids(ids, status, us, index_us=None, cylinder=None, side=None):
     rec["size"] = sector_size(rec["n"])
     rec["error"] = np.where(rec["id_ok"], SectorError.OK, SectorError.HEADER_CHECKSUM)
     odd = np.where(rec["n"] != SIZE_CODE, Flag.ODD_SIZE, 0)
-    rec["flags"] = odd | _layout_flags(rec, np.ones(len(rec), bool), cylinder, side)
+    rec["flags"] = odd | layout_flags(rec, np.ones(len(rec), bool), cylinder, side)
     return MfmTrack(rec, np.zeros(0, np.uint8), TRACK_BYTES)
 
 
@@ -325,7 +325,7 @@ def plan_track(specs, lead=LEAD, n=TRACK_BYTES):
             raise ValueError(f"sector {spec.r}: data with $F5-$F7 needs Write Sector")
         else:
             payloads.append(data)
-    _, _, dr, cmd = _build(specs, lead, payloads)
+    _, _, dr, cmd = build_track(specs, lead, payloads)
     if np.isin(dr[~cmd], WRITE_CODES).any():
         raise ValueError(
             "ID, CRC or gap bytes $F5-$F7 cannot be written by Write Track"

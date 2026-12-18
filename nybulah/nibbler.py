@@ -9,7 +9,7 @@ import time
 
 import numpy as np
 from tqdm import tqdm
-from vagrant_moses.images.capture import _hidden, capture_bits, trailing_ones
+from vagrant_moses.images.capture import hidden_syncs, capture_bits, trailing_ones
 from vagrant_moses.images.gcr import (
     SYNC_MIN_BITS,
     bit_rate,
@@ -171,7 +171,7 @@ class Capture:  # pylint: disable=too-many-instance-attributes
             return None
         keep = self.positions < self.valid_bytes
         pos = self.positions[keep]
-        _, _, extra = _hidden(to_bits(self.data), pos, self.sync_bits[keep])
+        _, _, extra = hidden_syncs(to_bits(self.data), pos, self.sync_bits[keep])
         before = np.minimum(self.parsed.index_syncs, len(pos))
         cum = np.concatenate(([0], np.cumsum(extra)))
         return 8 * self.index + cum[before]
