@@ -6,7 +6,7 @@ import pytest
 from vagrant_moses.images import D64, d64_to_g64
 from vagrant_moses.images.gcr import bits_per_revolution, encode, to_bits
 
-from nybulah import eventalign, passes
+from nybulah import eventalign, passes, turns
 from nybulah.nibbler import READ, Capture, cell_cycles
 from nybulah.simdisk import g64_media, log_bytes, media, sync_track, track_cells
 from nybulah.simdisk import true_syncs
@@ -266,6 +266,34 @@ def test_range_min_matches_brute_force():
 def test_nearest_turn_maps_outside_positions_only():
     u = np.array([-70, -1, 0, 99, 100, 159, 160, 230])
     assert passes.nearest_turn(u, 100, 60).tolist() == [50, 59, 0, 99, 40, 99, 40, 50]
+
+
+def test_placed_events_past_the_bytes_land_at_their_nearest_turn():
+    """An event placed outside the BITS bytes lands whole turns away inside
+    them, and also a turn from there only where the bytes recur."""
+    head = np.random.default_rng(0).integers(0, 256, 60, dtype=np.uint8)
+    data = np.tile(head, 2)[:100]
+    count = np.array([10, 130, 170, -20])
+    pos, sel = passes._placed(  # pylint: disable=protected-access
+        data, 0, count, np.zeros(4, np.int64), np.ones(4, bool), 60
+    )
+    want = [(0, 10), (0, 70), (1, 10), (1, 70), (2, 50), (3, 40)]
+    assert sorted(zip(sel.tolist(), pos.tolist())) == want
+
+
+def test_turns_follow_recurring_bytes_across_several_turns():
+    again = np.ones(101, bool)
+    pos, _ = turns.turns([5, 250], 100, 30, again)
+    assert sorted(pos.tolist()) == [5, 10, 35, 40, 65, 70, 95]
+    again[[35, 40]] = False
+    pos, which = turns.turns([5, 250], 100, 30, again)
+    assert sorted(zip(which.tolist(), pos.tolist())) == [(0, 5), (0, 35), (1, 70)]
+
+
+def test_known_context_is_the_longest_run_of_placed_boundaries():
+    assert turns.known_span([-3, 0, 1, 2, 5, 6, 7, 8, 120], 100) == (5, 9)
+    assert turns.known_span([98, 99, 100, 0], 100) == (98, 100)
+    assert turns.known_span([200], 100) == (0, 0)
 
 
 def test_events_inside_the_bytes_do_not_alias_a_turn_away():

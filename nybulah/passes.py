@@ -14,6 +14,7 @@ from vagrant_moses.images.capture import trailing_ones
 from vagrant_moses.images.gcr import NOMINAL_RPM, SYNC_MIN_BITS, bit_rate, to_bits
 
 from .eventalign import align
+from .turns import known_span, nearest_turn, recurs, repeats, turns
 from .unstable import absorbable
 
 TB_CHAIN = 12
@@ -47,7 +48,6 @@ TS_LATE_MERGE = int(np.ceil((TS_ITER + TS_WRAP_EXTRA + TS_RESUME) / FASTEST_BYTE
 PIN = 4
 P_SPAN = 256
 UNBOUNDED = -1
-REPEAT_SPAN = 16
 PERIOD_ROUNDS = 4
 
 
@@ -207,20 +207,6 @@ def _matcher_idle(data, s, k):
     return all(not np.array_equal(data[s - x : s], q[:x]) for x in range(1, k))
 
 
-def _repeats(data, period, span=REPEAT_SPAN):
-    """Bytes whose next ``span`` bytes recur a period later, framed as every revolution.
-
-    Bytes read before the first sync after a step may be framed otherwise.
-    """
-    out = np.zeros(len(data) + 1, bool)
-    if period is None or period >= len(data) - span:
-        return out
-    same = np.concatenate(([0], np.cumsum(data[period:] == data[:-period])))
-    n = len(same) - 1 - span
-    out[: n + 1] = same[span : span + n + 1] - same[: n + 1] == span
-    return out
-
-
 def _one_angle(keys, period):
     """Per window: no equal window lies other than whole periods away."""
     _, inv, counts = np.unique(keys, return_inverse=True, return_counts=True)
@@ -250,7 +236,7 @@ def choose_anchor(data, cell, period=None, steady=True):
         framed = np.append(hits[: len(data)] == 0, False)
         shift = 1
     else:
-        framed, shift = _repeats(data, period), 0
+        framed, shift = repeats(data, period), 0
     best, best_base = None, len(data) + 1
     for k in range(1, ANCHOR_MAX + 1):
         windows = np.lib.stride_tricks.sliding_window_view(data, k)
@@ -307,18 +293,6 @@ def _fold(a, rev, op):
         seg = a[k : k + rev]
         out[: len(seg)] = op(out[: len(seg)], seg)
     return out
-
-
-def nearest_turn(u, n, rev):
-    """BITS indices for positions ``u`` of a revolution of ``rev`` bytes over
-    ``n`` captured bytes: ``u`` inside them, else the nearest copy whole turns
-    away inside them."""
-    u = np.asarray(u, np.int64)
-    return np.where(
-        u < 0,
-        u + rev * ((rev - 1 - u) // rev),
-        np.where(u >= n, u - rev * ((u - n) // rev + 1), u),
-    )
 
 
 def _likeliest_shift(events, ok, weight):
@@ -628,8 +602,7 @@ def _tb_positions(  # pylint: disable=too-many-arguments
     if known is not None:
         where, fits, need, trusted = known
         need = need & (pos[definite] <= trusted)
-        q = pos[definite]
-        q = np.where(q < len(evidence[0]), q, q - (rev or 0))
+        q = nearest_turn(pos[definite], len(evidence[0]), rev)
         landed = (fits & (where[None, :] == q[:, None])).any(axis=1)
         landed |= (q <= 0) | (q >= len(evidence[0]))
         matched &= ~need | landed
@@ -668,13 +641,6 @@ def _reindex(arr, pos, keep):
         arr.valid[keep],
     )
     return Arrivals(read, lo, hi, valid)
-
-
-def recurs(data, period, span=REPEAT_SPAN):
-    """Per boundary q: the ``span`` bytes before or after it recur a ``period`` on,
-    so a sync there is one a revolution later."""
-    after = _repeats(np.asarray(data, np.uint8), period, span)
-    return after | np.concatenate((np.zeros(span, bool), after[:-span]))
 
 
 def _classify(arrs, capable_k, latched_k, ts_end):
@@ -749,8 +715,8 @@ def merge_tb(  # pylint: disable=too-many-arguments,too-many-locals
 
     ``ts`` is ``(count, iterations)`` from :func:`ts_syncs`, covering TB
     bytes before ``ts_end``; past it a sync's length is unbounded above. With
-    the ``revolution`` in bytes, bytes before TB starts are timed a turn on
-    where the BITS bytes recur. TS measures the boundaries TB cannot, and a
+    the ``revolution`` in bytes, TB bytes are timed at their nearest turn inside
+    the BITS bytes (:func:`~nybulah.turns.turns`). TS measures the boundaries TB cannot, and a
     TS sync TB's wait there cannot hold marks the TB pass as slipped around it.
     """
     data, latched, evidence = placement_evidence(data)
@@ -761,7 +727,7 @@ def merge_tb(  # pylint: disable=too-many-arguments,too-many-locals
     )
     missed = int((~matched).sum())
     keep, after = _monotone(pos)
-    tb_steady = np.where(pos < len(data), pos, pos - (revolution or len(data)))
+    tb_steady = nearest_turn(pos, len(data), revolution)
     arrs, unfit = _wrapped(tb, np.where(keep, tb_steady, -1), place, ts)
     unfit = np.setdiff1d(unfit[pos[unfit] <= trusted], events)
     order = np.argsort(np.concatenate((events, unfit)), kind="stable")
@@ -771,27 +737,29 @@ def merge_tb(  # pylint: disable=too-many-arguments,too-many-locals
     suspect = np.zeros(len(p), bool)
     suspect[pos[keep] - p[0]] = _suspect(len(tb), events, matched)[keep]
     again = recurs(data, revolution) if revolution else np.zeros(len(data) + 1, bool)
-    steady = np.where(p < len(data), p, p - (revolution or len(data)))
+    steady = nearest_turn(p, len(data), revolution)
     at = np.clip(steady, 0, len(data) - 1)
-    inside = (steady > 0) & (steady < len(data)) & ((p < len(data)) | again[at])
+    inside = (steady > 0) & (steady < len(data))
     end = None if ts_end is None else after[min(ts_end, len(tb) - 1)] - p[0]
     runs, byte_cycles = _classify(
         [_reindex(a, pos, keep) for a in arrs], inside & ok[at], latched[at], end
     )
     cell = byte_cycles / CELLS * (1 - DRIFT)
     runs = _demote(runs, suspect, latched[at], cell, place is not None)
+    keys = np.fromiter(runs, np.int64, len(runs))
     rows = [
-        (int(q), *run)
-        for v, run in runs.items()
-        for q in (p[v], p[v] - revolution if revolution else -1)
-        if 0 < q < len(data) and (q == p[v] or again[q])
+        (int(q), *runs[keys[w]])
+        for q, w in zip(*turns(steady[keys], len(data), revolution, again))
     ]
     timed = {r[0] for r in rows if r[3] >= 0}
     if place is not None:
         more = _ts_rows(*place, ts[1], byte_cycles / CELLS)
         rows += [r for r in more if r[0] not in timed]
-    first = 0 if anchored else int(np.clip(p[min(1, len(p) - 1)], 0, len(data)))
-    valid = len(data) if anchored else int(np.clip(p[-1] + 1, first, len(data)))
+    first, valid = 0, len(data)
+    if not anchored:
+        q = steady[min(1, len(p) - 1) :]
+        q = np.concatenate((q, turns(q, len(data), revolution, again)[0]))
+        first, valid = known_span(q, len(data))
     out = _syncs(rows, latched, (first, valid), byte_cycles, missed + len(unfit))
     synced = np.isin(tb_steady, out.positions)
     at, cycles = _plain(arrs[0], pos, (keep, after), events, synced)
@@ -844,18 +812,12 @@ def _ts_place(  # pylint: disable=too-many-arguments,too-many-locals
 
 
 def _placed(data, base, count, offs, matched, revolution):
-    """``(positions, events)`` of the matched events inside the BITS bytes, each
-    also a turn away where the bytes recur over a known ``revolution``."""
+    """``(positions, events)`` of the matched events inside the BITS bytes, at
+    their nearest turn over a known ``revolution`` (:func:`~nybulah.turns.turns`)."""
     sel = np.flatnonzero(matched)
-    pos = base + count[sel] + offs[sel]
-    if revolution:
-        again = recurs(data, revolution)
-        turn = pos % revolution
-        both = np.stack((turn, turn + revolution))
-        use = (both == pos) | again[np.minimum(turn, len(data))]
-        pos, sel = both[use], np.tile(sel, (2, 1))[use]
-    inside = (pos > 0) & (pos < len(data))
-    return pos[inside], sel[inside]
+    again = recurs(data, revolution) if revolution else None
+    pos, which = turns(base + count[sel] + offs[sel], len(data), revolution, again)
+    return pos, sel[which]
 
 
 def _ts_rows(pos, sel, iters, cell):
@@ -902,13 +864,11 @@ def _place(  # pylint: disable=too-many-arguments,too-many-locals
     placement, the BITS index up to which TS saw every sync it could, and
     :func:`_tb_positions`."""
     arr = tb_arrivals(tb)
-    rev = anchored and revolution
-    pos, definite, matched = _tb_positions(arr, base, evidence, anchored, rev)
+    pos, definite, matched = _tb_positions(arr, base, evidence, anchored, revolution)
     if ts is None or np.size(ts[0]) == 0:
         return None, -np.inf, (pos, definite, matched)
     _, fits, need = _fits(tb, ts[1])
-    q = pos[definite]
-    q = np.where(q < len(data), q, q - (rev or 0))
+    q = nearest_turn(pos[definite], len(data), revolution)
     byte = float(np.median(np.diff(arr.read)))
     *place, _, trusted = _ts_place(
         data,
@@ -922,7 +882,11 @@ def _place(  # pylint: disable=too-many-arguments,too-many-locals
     )
     need &= definite < (ts_end or len(tb) + 1)
     known = (place[0], fits[:, place[1]], need, trusted)
-    return place, trusted, _tb_positions(arr, base, evidence, anchored, rev, known)
+    return (
+        place,
+        trusted,
+        _tb_positions(arr, base, evidence, anchored, revolution, known),
+    )
 
 
 def _ts_wraps_at(tb, steady, place, iters):

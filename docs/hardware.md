@@ -594,7 +594,9 @@ are chosen clear of unstable bytes.
 
 Over a known revolution a pass position inside the BITS bytes is that byte;
 only positions past their ends stand for the byte a whole turn away, since the
-turns need not latch the same count across an unstable region. The speed trace
+turns need not latch the same count across an unstable region. A TB or TS
+sync, anchored or not, lands at its nearest turn inside the BITS bytes, and
+also whole turns from there for as long as those bytes recur. The speed trace
 takes only TB intervals the merge placed on single latched bytes outside noise.
 A sync restored next to an unstable region is timed by the pass that saw it,
 whose revolution may have read the region as ones, so in the `weak` variant a

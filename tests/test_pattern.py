@@ -437,34 +437,34 @@ def unstable_capture(make_rig, monkeypatch, at, ones):
     return cap, drive.take_trace()["mech"]
 
 
-TS_UNMATCHED = pytest.mark.xfail(
-    reason="nybulah: from mid-sync with the weak region as ones in BITS alone, TS"
-    " sees the end-of-turn syncs twice and the merge matches none of its syncs",
-    strict=True,
-)
-LONG_SYNC_CASES = [
-    (
-        pytest.param(where, ones, marks=TS_UNMATCHED)
-        if (where, ones) == (0, (BITS,))
-        else (where, ones)
-    )
-    for where in (0, 1, 3)
-    for ones in ((), (BITS,), (TB,), (TS,), (BITS, TS))
-]
-
-
-@pytest.mark.parametrize("where, ones", LONG_SYNC_CASES)
-def test_ram_capture_around_the_long_sync(make_rig, monkeypatch, where, ones):
-    """Starting inside the longest sync, in the tag after it or in the weak
-    region, and with the weak region read into the resync's sync by some
-    passes and as bytes by the rest, every sync of the BITS bytes is found
-    within its measured bounds."""
+def found_within_bounds(make_rig, monkeypatch, where, ones, shift=0):
+    """Every sync of the BITS bytes of an :func:`unstable_capture` starting
+    ``shift`` bits on from the middle of the region ``where`` after the longest
+    sync is found, its true run within its measured bounds."""
     truth = pt.make_truth(HALFTRACK, seed=3)
     longest = max(range(len(truth.regions)), key=lambda i: truth.regions[i].run)
     start = truth.regions[longest + where]
-    at = start.offset + start.length // 2
+    at = start.offset + start.length // 2 + shift
     cap, log = unstable_capture(make_rig, monkeypatch, at, ones)
     pos, runs = true_syncs(log, cap.data)
     lo, hi = cap.sync_bounds
     assert np.array_equal(cap.positions, pos)
     assert (lo <= runs).all() and ((hi < 0) | (runs <= hi)).all()
+
+
+@pytest.mark.parametrize("where", (0, 1, 3))
+@pytest.mark.parametrize("ones", ((), (BITS,), (TB,), (TS,), (BITS, TS)))
+def test_ram_capture_around_the_long_sync(make_rig, monkeypatch, where, ones):
+    """Starting inside the longest sync, in the tag after it or in the weak
+    region, and with the weak region read into the resync's sync by some
+    passes and as bytes by the rest, every sync of the BITS bytes is found
+    within its measured bounds."""
+    found_within_bounds(make_rig, monkeypatch, where, ones)
+
+
+@pytest.mark.parametrize("shift", range(-22, 23, 4))
+def test_ram_capture_from_any_phase_inside_the_long_sync(make_rig, monkeypatch, shift):
+    """Whatever the phase inside the longest sync BITS starts at, with the weak
+    region read as ones by BITS alone, TB and TS passes reaching past the BITS
+    bytes land their syncs a turn back inside them."""
+    found_within_bounds(make_rig, monkeypatch, 0, (BITS,), shift)
