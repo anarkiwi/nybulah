@@ -13,7 +13,7 @@ from . import stream as fmt
 from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA, IEC_SRQ
 from .sim import IdleDOSDrive, IdleFastDrive
 from .simx import AVR_FOUND, AVR_HZ, AVR_POLL, AVR_RISE, AVR_SYNC
-from .simx import MODELS, SimX, TimedBus, XError
+from .simx import SimX, XError, timed
 
 SRQ_U = 2  # cycles per CNT phase: timer A latch 1
 SRQ_LAST = 15 * SRQ_U  # first fall of a byte to its last rise
@@ -198,8 +198,7 @@ class SimSRQ(SimX):
                 b = 0
                 for j, off in enumerate(st.sample):
                     at = self._clock(t, off) - st.sync / 16
-                    self._advance(at)
-                    level = self.bus.level(at) ^ self._flip(j, first + i)
+                    level = self._sample_at(at) ^ self._flip(j, first + i)
                     b |= (0 if level & IEC_DATA else 1) << 7 - j
                 out.append(b)
             return at  # pylint: disable=undefined-loop-variable
@@ -231,23 +230,21 @@ class SimSRQ(SimX):
             t = self._sync(1, IEC_CLOCK, IEC_SRQ)
         except XError as e:
             raise self._fail(e, b"")
-        self._host(0, t + (AVR_FOUND + 2) / 16)
+        self.drive_host(0, t + (AVR_FOUND + 2) / 16)
         self._go = False
         self.count["bursts"] += 1
         while True:
             b, meta = 0, False
             for j, off in enumerate(st.sample):
                 at = self._clock(t, off) - st.sync / 16
-                self._advance(at)
-                level = self.bus.level(at)
+                level = self._sample_at(at)
                 b |= (0 if level & IEC_DATA else 1) << 7 - j
                 meta |= j == 0 and bool(level & IEC_CLOCK)
             code = usb.put(t, b, meta)
             if code is None and meta and b in fmt.DRIVE_END:
                 code = fmt.A_DONE
             at = self._clock(t, frame)
-            self._advance(at)
-            if code is None and self.bus.level(at) & IEC_SRQ:
+            if code is None and self._sample_at(at) & IEC_SRQ:
                 code = fmt.A_FRAMING
             if code is None:
                 t = self._poll_until(
@@ -266,7 +263,7 @@ class SimSRQ(SimX):
         """Hold ATN STREAM_ATN_MIN_US, then until SRQ stays released STREAM_QUIET_US
         (at most STREAM_ATN_US), then release it."""
         t0 = self.now
-        self._host(IEC_ATN, t0)
+        self.drive_host(IEC_ATN, t0)
         last = t0 + STREAM_ATN_MIN_US - STREAM_QUIET_US
         self.now = max(self.now, last)
         while self.now - last < STREAM_QUIET_US and self.now - t0 < STREAM_ATN_US:
@@ -277,7 +274,7 @@ class SimSRQ(SimX):
                 self.now = last + STREAM_QUIET_US
                 break
             last = self.now = nxt + 1.0
-        self._host(0, self.now)
+        self.drive_host(0, self.now)
         self.count["atn_stops"] += 1
 
     def srq2_read(self, size):
@@ -338,21 +335,15 @@ class UsbIn:
         return (len(self.out) - i) % 2 == 1
 
 
-def make(cyc=1.0, rise=0.5, peers=0, dev=8, delay=0, **kw):
-    """SimSRQ around a timed 1571 (model="1581": a 1581 at 2 MHz; CIA start delay in
-    cycles) and idle DOS peers (fast_peers: IdleFastDrive)."""
-    bus = TimedBus(rise)
-    model = kw.pop("model", "1571")
-    cyc = 0.5 if model == "1581" else cyc
-    drive = MODELS[model](
-        device=dev, bus=bus, cyc=cyc, read_jitter=kw.pop("read_jitter", 0.0)
-    )
+def make(cyc=1.0, rise=0.5, peers=0, dev=8, **kw):
+    """SimSRQ around a timed 1571 (model="1581": a 1581) and idle DOS peers
+    (fast_peers: IdleFastDrive); ``kw`` for SimSRQ and ``simx.timed``."""
+    drive, bus = timed(kw.pop("model", "1571"), cyc, rise, dev, kw)
     for _ in range(kw.pop("fast_peers", 0)):
         IdleFastDrive(bus)
-    drive.cia.delay = delay
     for _ in range(peers):
         IdleDOSDrive(bus)
-    return SimSRQ(drive, dev, **kw)
+    return SimSRQ(drive, dev, bus=bus, **kw)
 
 
 def report(f):

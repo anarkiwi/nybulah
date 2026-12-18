@@ -1,14 +1,13 @@
 import json
 
 from nybulah import hwcheck
-from nybulah.sim import Bus, Drive1541, Drive1571
+from nybulah.sim import Bus, make
 from nybulah.simhost import SimCBM
 
 
 def two_drives():
-    bus = Bus()
-    cbm = SimCBM(Drive1571(device=8, bus=bus), dev=8)
-    cbm.attach(10, Drive1541(device=10, bus=bus))
+    cbm = SimCBM(make("1571"), dev=8, bus=Bus())
+    cbm.attach(10, make(unit=10))
     return cbm
 
 
@@ -52,9 +51,7 @@ def test_failed_transfer_recovers_and_continues(tmp_path):
 
 
 def test_s2_session(tmp_path):
-    summary, _ = run(
-        SimCBM(Drive1541(device=10), dev=10), tmp_path, "--devs", "10", "--s2"
-    )
+    summary, _ = run(SimCBM(make(unit=10), dev=10), tmp_path, "--devs", "10", "--s2")
     assert summary["10"]["bench_s2"]["errors"] == 0 and "bench_s1" not in summary["10"]
 
 
@@ -75,11 +72,11 @@ def test_disk_survey_step(tmp_path, monkeypatch):
 
     from vagrant_moses.images import D64, d64_to_g64
     from nybulah.nibbler import Nibbler
-    from nybulah.simdisk import Media, disk_drive
+    from nybulah.simdisk import g64_media
     from nybulah.simhost import SimMonitor
 
     image = D64(np.zeros((683, 256), np.uint8))
-    drive = disk_drive("1541", Media.from_g64(d64_to_g64(image, progress=False)), 10)
+    drive = make("1541", g64_media(d64_to_g64(image, progress=False)), unit=10)
     monkeypatch.setattr(
         hwcheck,
         "Monitor",
@@ -121,17 +118,16 @@ def test_s4_skipped_on_a_1541(tmp_path):
 
 def test_1581_session(tmp_path, monkeypatch):
     from nybulah import r1581
-    from nybulah.sim import Drive1581
-    from nybulah.simwd import MfmMedia
-    from nybulah.simx import adapter
+    from nybulah.simdisk import mfm_media, place_head
 
     jobs = []
     monkeypatch.setattr(
         r1581, "invalidate", lambda cbm, dev, sleep=None: jobs.append(dev) or True
     )
     monkeypatch.setattr(r1581.time, "sleep", lambda s: None)
-    media = MfmMedia.formatted(cylinders=20)
-    cbm = adapter("s1", Drive1581, device=9, media=media, cylinder=17)
+    drive = make("1581", mfm_media(20), unit=9)
+    place_head(drive, 17)
+    cbm = SimCBM(drive, dev=9)
     cbm.budget = 20_000_000
     summary, _ = run(cbm, tmp_path, "--devs", "9", "--disk", "--size", "8192")
     s9 = summary["9"]
@@ -139,6 +135,4 @@ def test_1581_session(tmp_path, monkeypatch):
     assert s9["bench_s1"]["errors"] == 0 and s9["bench_s1"]["addr"] == 0x0C00
     assert s9["disk"]["estimate"] == 17 and s9["disk"]["source"] == "id"
     assert jobs == [9]
-    sim = cbm.drives[9]
-    sim.sync()
-    assert sim.wd.bumps == 0 and sim.wd.cylinder == 17
+    assert drive.wd.bumps == 0 and drive.wd.cylinder == 17

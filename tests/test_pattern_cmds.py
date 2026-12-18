@@ -13,7 +13,8 @@ from vagrant_moses.images.gcr import bits_per_revolution
 from nybulah import cli, disk, pattern
 from nybulah.analysis import pattern as pt
 from nybulah.nibbler import MAX_HALFTRACK, Capture, TrackError
-from nybulah.simdisk import Media, disk_drive
+from nybulah.sim import make
+from nybulah.simdisk import media, track_cells
 from nybulah.simhost import SimCBM, SimMonitor
 
 BASE = ["--settle-ms", "1", "--max-steps", "40"]
@@ -28,11 +29,11 @@ def where(cells, bits):
 def test_write_then_verify_places_the_index(monkeypatch, tmp_path):
     """The pattern start's angle after the index and every capture start's agree
     with where the write put the pattern on the simulated disk (index: cell 0)."""
-    cbm, mech, nib = rig(Media({}), halftrack=40, timeout_us=RAM_PASS_US)
+    cbm, drive, nib = rig(media(), halftrack=40, timeout_us=RAM_PASS_US)
     patch(monkeypatch, "1571", nib.mon)
     argv = ["pattern", "write", "--dev", "9", "--halftrack", str(HALFTRACK), *BASE]
     out = cli.main(argv + ["--save", str(tmp_path / "w")], cbm)
-    cells = mech.media.tracks[(0, HALFTRACK)]
+    cells = track_cells(drive, HALFTRACK)
     truth = pt.Truth.from_json(json.loads((tmp_path / "w" / pattern.TRUTH).read_text()))
     assert truth.lead == out["lead"] == out["stream_bytes"] - len(truth.data)
     (at,) = where(cells, truth.bits)
@@ -60,12 +61,12 @@ def test_write_then_verify_places_the_index(monkeypatch, tmp_path):
 def test_write_density_lead_and_weak_region(monkeypatch, tmp_path):
     """A non-zone density measures its own cells per revolution; the lead and
     the weak variant go into truth.json; verify reports each unstable group."""
-    cbm, mech, nib = rig(Media({}), halftrack=40, timeout_us=RAM_PASS_US)
+    cbm, drive, nib = rig(media(), halftrack=40, timeout_us=RAM_PASS_US)
     patch(monkeypatch, "1571", nib.mon)
     opts = ["--halftrack", str(HALFTRACK), "--density", "3", "--region", "weak"]
     argv = ["pattern", "write", "--dev", "9", *opts, *BASE, "--lead", "500"]
     out = cli.main(argv + ["--save", str(tmp_path / "w")], cbm)
-    cells = mech.media.tracks[(0, HALFTRACK)]
+    cells = track_cells(drive, HALFTRACK)
     assert out["cells"] == len(cells) == round(bits_per_revolution(3))
     rec = json.loads((tmp_path / "w" / pattern.TRUTH).read_text())
     assert (rec["lead"], rec["density"], rec["cells"]) == (500, 3, out["cells"])
@@ -104,11 +105,11 @@ def test_cells_per_density(monkeypatch, tmp_path, model):
     """Each density's probe measures its cells per revolution; a streaming 1571
     adds the index period, which matches it. Only the scratch halftrack is written."""
     if model == "1571":
-        cbm, mech, nib = rig(Media({}), halftrack=40, timeout_us=RAM_PASS_US)
+        cbm, drive, nib = rig(media(), halftrack=40, timeout_us=RAM_PASS_US)
         mon, dev = nib.mon, "9"
     else:
-        drive = disk_drive("1541", Media({}), 10, halftrack=40)
-        cbm, mech, mon, dev = SimCBM(drive), drive.mech, SimMonitor(drive), "10"
+        drive = make("1541", unit=10, halftrack=40)
+        cbm, mon, dev = SimCBM(drive), SimMonitor(drive), "10"
     patch(monkeypatch, model, mon)
     transport = [] if model == "1571" else ["--transport", "s1"]
     argv = ["pattern", "cells", "--dev", dev, "--halftrack", "72", *BASE, *transport]
@@ -122,8 +123,8 @@ def test_cells_per_density(monkeypatch, tmp_path, model):
             assert abs(index["cells"] - row["cells"]) < 8
         else:
             assert "index" not in row
-    written = {k for k, v in mech.media.tracks.items() if v.any()}
-    assert (0, 72) in written and mech.bumps == mech.inner_stops == 0
+    written = {k for k, v in drive.disk().tracks.items() if v.cells.any()}
+    assert (0, 72) in written and drive.bumps == drive.inner_stops == 0
     assert len(list(tmp_path.glob("probe-*.npz"))) == 2
     assert len(list(tmp_path.glob("index-*.npz"))) == 2 * (model == "1571")
 
@@ -187,10 +188,10 @@ def test_halftracks_crosstalk(monkeypatch, tmp_path):
     noisy = track.copy()
     flips = np.random.default_rng(0).choice(n, n // 50, replace=False)
     noisy[flips] = 0
-    media = Media({(0, HALFTRACK): track, (0, HALFTRACK - 1): noisy})
+    held = media({HALFTRACK: track, HALFTRACK - 1: noisy})
     path = tmp_path / pattern.TRUTH
     path.write_text(json.dumps(truth.to_json()))
-    cbm, mech, nib = rig(media, halftrack=40, timeout_us=RAM_PASS_US)
+    cbm, drive, nib = rig(held, halftrack=40, timeout_us=RAM_PASS_US)
     patch(monkeypatch, "1571", nib.mon)
     wanted = [str(h) for h in (HALFTRACK + 2, HALFTRACK, HALFTRACK - 1, 1, 86)]
     argv = ["pattern", "halftracks", "--dev", "9", "--truth", str(path), *BASE]
@@ -206,8 +207,8 @@ def test_halftracks_crosstalk(monkeypatch, tmp_path):
         assert 0.9 < c["match"] < 1.0
     for c in rows[HALFTRACK + 2]:
         assert c["found"] == 0 and c["match"] is None
-    assert (mech.media.tracks[(0, HALFTRACK)] == track).all()
-    assert mech.bumps == mech.inner_stops == 0
+    assert (track_cells(drive, HALFTRACK) == track).all()
+    assert drive.bumps == drive.inner_stops == 0
 
 
 def test_hw_stream_saw_no_index():
@@ -249,14 +250,14 @@ def test_negative_lead_refused():
 
 def test_search_steps_bound_a_lost_1541(monkeypatch):
     """--search-steps steps a 1541 DOS has lost no further outwards than it says."""
-    drive = disk_drive("1541", Media({}), 10, halftrack=74)
-    drive.write(0x22, 0)
+    drive = make("1541", unit=10, halftrack=74)
+    drive.poke(0x22, 0)
     patch(monkeypatch, "1541", SimMonitor(drive))
     argv = ["pattern", "cells", "--dev", "10", "--halftrack", "72", *BASE]
     with pytest.raises(TrackError, match="within 3 outward"):
         cli.main(argv + ["--transport", "s1", "--search-steps", "3"], SimCBM(drive))
-    assert drive.mech.halftrack == 71
-    assert drive.mech.bumps == drive.mech.inner_stops == 0
+    assert drive.halftrack == 71
+    assert drive.bumps == drive.inner_stops == 0
 
 
 def test_verify_refuses_lead(capsys):

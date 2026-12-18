@@ -21,6 +21,7 @@ HALFTRACK = 36
 PHASE_OFFSET = 2
 VIA1, VIA2, CIA_1581 = 0x1800, 0x1C00, 0x4000
 PA_FSDIR, PA_SIDE, PA_2MHZ = 0x02, 0x04, 0x20
+FLAG_I = 0x04
 # VIA1 port B, the 1571's port A and VIA2 as DOS leaves them, the bus released
 DOS_VIA1 = {2: 0x1A, 0: 0x00}
 DOS_VIA1_1571 = {3: PA_FSDIR | PA_SIDE | PA_2MHZ, 1: 0x00}
@@ -28,7 +29,6 @@ DOS_DDRB2, DOS_PCR2, DENSITY = 0x6F, 0xEE, 0x60
 # 1581 iodef.src ports, dskint.src TA/CRA/ICR, msub.src resetim TB latch and CRB
 DOS_CIA = {0: 0xFE, 1: 0xD5, 2: 0x65, 3: 0x3A, 4: 6, 5: 0, 13: 0x9A, 14: 0x01}
 DOS_CIA |= {6: 0x20, 7: 0x4E, 15: 0x11}
-WD_NYBULAH = {"busy_min": 0, "ra_tail": 0}
 
 
 class SimTimeout(OpenCBMError):
@@ -63,13 +63,26 @@ def dos_state(drive, unit, halftrack=None):
     drive.poke(TLKADR, TALK | unit)
 
 
+def dos_call(drive, addr):
+    """Run ``addr`` as DOS's M-E does, the I flag set: the interrupts DOS's handler
+    would serve (it is not simulated) wait for the code to take them."""
+    drive.p |= FLAG_I
+    drive.call(addr)
+
+
+def reset(drive):
+    """A RESET pulse DOS has come back from: the chips reset, the drive idle in DOS."""
+    drive.reset()
+    drive.halted = True
+    dos_state(drive, drive.unit)
+
+
 def make(  # pylint: disable=too-many-arguments
     model="1541", disk=None, unit=8, seed=0, expansion=None, halftrack=HALFTRACK, **kw
 ):
     """A native drive holding ``disk`` (``Disk``, or ``MfmDisk`` for the 1581) in the
-    state DOS leaves it, with the model's expansion RAM; ``kw`` for ``Drive``."""
-    if model == "1581":
-        kw.setdefault("wd", dict(WD_NYBULAH))
+    state DOS leaves it, idle (halted) until a call, with the model's expansion RAM;
+    ``kw`` for ``Drive``."""
     empty = MfmDisk({}) if model == "1581" else Disk({})
     drive = Drive(
         model,
@@ -80,6 +93,7 @@ def make(  # pylint: disable=too-many-arguments
         **kw,
     )
     drive.unit = unit
+    drive.halted = True
     dos_state(drive, unit, halftrack)
     return drive
 
@@ -98,7 +112,7 @@ class IdleDOSDrive:
     """A drive sitting in DOS: acknowledges ATN by holding DATA, else silent."""
 
     def __init__(self, bus):
-        bus.peers.append(self)
+        bus.add_peer(self)
 
     def lines(self, host):
         """DATA while the host asserts ATN."""
@@ -150,6 +164,11 @@ class Bus:
         """Put a native drive on the bus, before it runs with the others."""
         self.drives.append(drive)
         self.wires = drive if len(self.drives) == 1 else Drives(self.drives)
+        self._apply()
+
+    def add_peer(self, peer):
+        """Put a DOS-level peer on the bus, its lines on the wires at once."""
+        self.peers.append(peer)
         self._apply()
 
     @property

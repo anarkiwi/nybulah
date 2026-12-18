@@ -8,7 +8,7 @@ import pytest
 
 from nybulah import simx
 from nybulah.monitor import Monitor
-from nybulah.sim import HostGone
+from nybulah.sim import VIA1, HostGone
 
 FIRMWARE = (9, 10)
 ZP = bytes(range(0x11, 0x18))
@@ -26,7 +26,7 @@ def session(model="1541", cyc=1.0, peers=0, seed=0, rise=1.0, **kw):
     cbm = simx.make(
         model, cyc, rise=rise, peers=peers, dev=dev, seed=seed, firmware=fw, **kw
     )
-    cbm.drive.load(0x30, ZP)
+    cbm.drive.write(0x30, ZP)
     mon = Monitor(cbm, dev, "s3")
     mon.link.retries = retries
     mon.start()
@@ -35,27 +35,25 @@ def session(model="1541", cyc=1.0, peers=0, seed=0, rise=1.0, **kw):
 
 def assert_returned(cbm):
     """The drive is back in DOS with its lines released and zero page restored."""
-    assert cbm.drive.halted and cbm.drive.pb_out == 0
-    assert cbm.drive.dump(0x30, len(ZP)) == ZP
+    assert cbm.drive.halted and not any(cbm.drive.drive_lines.values())
+    assert cbm.drive.read(0x30, len(ZP)) == ZP
 
 
 def trace(cbm, run):
-    """Per SYNC (CLK-only write after a read): offsets of the writes, then reads, after it."""
-    via, log = cbm.drive.via1, []
-    read, write = via.read, via.write
-
-    def r(reg):
-        log.append((cbm.drive.t_access, "r", None) if reg == 0 else None)
-        return read(reg)
-
-    def w(reg, v):
-        log.append((cbm.drive.t_access, "w", v) if reg == 0 else None)
-        write(reg, v)
-
-    via.read, via.write = r, w
+    """Per SYNC (CLK-only write after a read): cycle offsets of VIA1 port B's writes,
+    then reads, after it."""
+    d = cbm.drive
+    d.set_trace(True)
+    d.take_trace()
     run()
-    via.read, via.write = read, write
-    runs = [list(g) for _, g in groupby(filter(None, log), lambda e: e[1])]
+    acc = d.take_trace()["access"]
+    d.set_trace(False)
+    acc = acc[(acc["addr"] == VIA1) & ~acc["dummy"].astype(bool)]
+    log = [
+        (int(c), "w" if w else "r", int(v) if w else None)
+        for c, w, v in zip(acc["cycle"], acc["write"], acc["value"])
+    ]
+    runs = [list(g) for _, g in groupby(log, lambda e: e[1])]
     return [
         tuple([e[0] - ws[0][0] for e in x] for x in (ws[1:], rs))
         for ws, rs in zip(runs, runs[1:])

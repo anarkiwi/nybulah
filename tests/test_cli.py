@@ -3,12 +3,12 @@ import json
 import pytest
 
 from nybulah import bench, cli, opencbm
-from nybulah.sim import Drive1541, Drive1571
+from nybulah.sim import make
 from nybulah.simhost import SimCBM
 
 
 def tracked(drive):
-    cbm = SimCBM(drive, dev=drive.device)
+    cbm = SimCBM(drive, dev=drive.unit)
     cbm.closed = False
 
     def close():
@@ -19,14 +19,14 @@ def tracked(drive):
 
 
 def test_ramprobe_dispatch_closes_adapter(capsys):
-    cbm = tracked(Drive1571(device=8))
+    cbm = tracked(make("1571"))
     out = cli.main(["ramprobe", "--start", "0x6000", "--end", "0x8000"], cbm)
     assert out["ram"] == [[0x6000, 0x8000]] and cbm.closed
     assert json.loads(capsys.readouterr().out) == out
 
 
 def test_bench_dispatch():
-    cbm = tracked(Drive1541(device=10))
+    cbm = tracked(make(unit=10))
     argv = ["bench", "--dev", "10", "--addr", "0x8000", "--size", "64", "--reps", "1"]
     out = cli.main(argv, cbm)
     assert out["errors"] == 0 and out["read"]["bytes"] == 64 and cbm.closed
@@ -34,12 +34,12 @@ def test_bench_dispatch():
 
 def test_hwcheck_dispatch(tmp_path):
     argv = ["hwcheck", "--devs", "10", "--size", "64", "--reps", "1"]
-    out = cli.main(argv + ["--out", str(tmp_path)], tracked(Drive1541(device=10)))
+    out = cli.main(argv + ["--out", str(tmp_path)], tracked(make(unit=10)))
     assert out["10"]["bench_s1"]["errors"] == 0
 
 
 def test_module_entry_opens_default_adapter(monkeypatch):
-    cbm = tracked(Drive1541(device=10))
+    cbm = tracked(make(unit=10))
     monkeypatch.setattr(opencbm, "OpenCBM", lambda: cbm)
     out = bench.main(["--dev", "10", "--size", "32", "--reps", "1"])
     assert out["errors"] == 0 and cbm.closed
@@ -70,10 +70,9 @@ def disk_cli(monkeypatch, model, media=None, dev=10):
 
     from nybulah import diskcmd
     from nybulah.nibbler import Nibbler
-    from nybulah.simdisk import Media, disk_drive
     from nybulah.simhost import SimMonitor
 
-    drive = disk_drive(model, media if media is not None else Media(), dev)
+    drive = make(model, media, unit=dev)
     monkeypatch.setattr(
         diskcmd,
         "Monitor",
@@ -94,7 +93,7 @@ def test_read_and_write_commands(monkeypatch, tmp_path):
 
     from nybulah import disk
     from vagrant_moses.images import D64, d64_to_g64, read_d64, write_d64
-    from nybulah.simdisk import Media
+    from nybulah.simdisk import g64_media
 
     image = D64(np.random.default_rng(5).integers(0, 256, (683, 256), np.uint8))
     path = tmp_path / "in.d64"
@@ -105,9 +104,7 @@ def test_read_and_write_commands(monkeypatch, tmp_path):
     out = cli.main(["write", "--dev", "10", str(path)], cbm)
     assert out["failed"] == [] and cbm.closed
     monkeypatch.setattr(disk, "d64_jobs", jobs)
-    cbm = disk_cli(
-        monkeypatch, "1541", Media.from_g64(d64_to_g64(image, progress=False))
-    )
+    cbm = disk_cli(monkeypatch, "1541", g64_media(d64_to_g64(image, progress=False)))
     target = tmp_path / "out.d64"
     out = cli.main(
         ["read", "--dev", "10", str(target), "--archive", str(tmp_path / "caps")], cbm
@@ -133,7 +130,7 @@ def test_raw_write_read_and_convert_commands(monkeypatch, tmp_path):
     assert out["failed"] == [] and out["skipped"] == [] and len(out["tracks"]) == 2
     jobs = rawdisk.raw_jobs
     monkeypatch.setattr(rawdisk, "raw_jobs", lambda t, s, h: jobs(2, s, h))
-    cbm = disk_cli(monkeypatch, "1541", cbm.drive.mech.media)
+    cbm = disk_cli(monkeypatch, "1541", cbm.drive.disk())
     target, caps = tmp_path / "out.g64", tmp_path / "caps"
     out = cli.main(["read", "--dev", "10", str(target), "--archive", str(caps)], cbm)
     assert out["tracks"] == 2 and out["unformatted"] == []

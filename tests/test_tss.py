@@ -4,42 +4,42 @@ import json
 
 import numpy as np
 import pytest
+from vagrant_moses.drive import MECH_SYNC
 from vagrant_moses.images.gcr import bits_per_revolution
 
 from nybulah import cli, streamprobe, tss
 from nybulah.monitor import drivecode
 from nybulah.nibbler import CODE_BASE, Capture, TrackError
-from nybulah.simdisk import Media, log_bytes, sync_track, true_syncs
+from nybulah.simdisk import g64_media, log_bytes, media, sync_track, true_syncs
 
 # pylint: disable-next=wrong-import-order
-from test_stream import FASTEST, ZONE_TRACKS, probe_rig, rig
+from test_stream import FASTEST, ZONE_TRACKS, probe_rig, rig, wd_violations
 
 TIMEOUT_US = 3_000_000  # the sim adapter's reply wait, over a two-revolution pass
 MHZ = 2  # drive cycles per mechanism microsecond
 
 
-def sense(media, halftrack, revolutions=1, **kw):
-    """(mechanism, nibbler, Sensed) after a sensor pass on a fresh rig."""
-    _, mech, nib = rig(media, halftrack=halftrack, timeout_us=TIMEOUT_US)
+def sense(disk, halftrack, revolutions=1, **kw):
+    """(trace of the pass, nibbler, Sensed) after a sensor pass on a fresh rig."""
+    _, drive, nib = rig(disk, halftrack=halftrack, timeout_us=TIMEOUT_US)
     nib.seek(halftrack)
-    mech.log = []
+    drive.take_trace()
     sensed = nib.sense_syncs(halftrack, revolutions, **kw)
-    return mech, nib, sensed
+    return drive.take_trace(), nib, sensed
 
 
-def cell_cycles(media, halftrack, rpm):
-    """Drive cycles per cell of the media's track at ``rpm``."""
-    return MHZ * 60e6 / rpm / len(media.cells(0, halftrack))
+def cell_cycles(disk, halftrack, rpm):
+    """Drive cycles per cell of the disk's track at ``rpm``."""
+    return MHZ * 60e6 / rpm / len(disk.tracks[(0, halftrack)].cells)
 
 
 def logged(log):
     """Per logged sync: bytes latched before it, its start, SYNC low cycles, ones."""
     _, times = log_bytes(log)
-    syncs = [e for e in log if e[0] == "sync"]
-    before = np.searchsorted(times, [e[1] for e in syncs])
-    start = np.array([e[1] for e in syncs])
-    width = MHZ * np.array([e[2] - e[1] for e in syncs])
-    return before, start, width, np.array([e[3] for e in syncs])
+    syncs = log[log["kind"] == MECH_SYNC]
+    before = np.searchsorted(times, syncs["t0"])
+    width = MHZ * (syncs["t1"] - syncs["t0"])
+    return before, syncs["t0"].copy(), width, syncs["value"].astype(np.int64)
 
 
 def pair(records, log):
@@ -83,17 +83,17 @@ def check(records, log, cell):
 @pytest.mark.parametrize("rpm", [300.0, FASTEST])
 def test_senses_every_dos_sync_and_the_index(g64, zone, rpm):
     track = ZONE_TRACKS[zone]
-    media = Media.from_g64(g64, rpm=rpm)
-    mech, _, sensed = sense(media, 2 * track)
+    disk = g64_media(g64, rpm=rpm)
+    tr, _, sensed = sense(disk, 2 * track)
     rec = sensed.records
     assert sensed.status == 0 and len(rec.index) == 2
     assert (rec.kind[rec.is_sync] == tss.K_LONG).all()
-    check(rec, mech.log, cell_cycles(media, 2 * track, rpm))
-    before, start, _, _ = logged(mech.log)
+    check(rec, tr["mech"], cell_cycles(disk, 2 * track, rpm))
+    before, start, _, _ = logged(tr["mech"])
     later = int(np.argmin(np.abs(start - start[0] - 60e6 / rpm)))
     turn = int(np.diff(rec.index)[0])
     assert abs(turn - (before[later] - before[0])) <= 2 * tss.INDEX_POLL_BYTES
-    assert mech.wd_violations == 0
+    assert wd_violations(tr) == 0
 
 
 @pytest.mark.parametrize("written", [FASTEST, 300.0])
@@ -104,13 +104,11 @@ def test_short_syncs_at_the_fastest_zone(seed, written):
     rng = np.random.default_rng(seed)
     runs = rng.choice([10, 11, 12, 14, 20, 40], 40).tolist()
     cells = int(round(bits_per_revolution(3, written)))
-    media = Media(
-        {(0, 2): sync_track(runs, cells, seed=seed, gaps=(2, 30))}, rpm=FASTEST
-    )
-    mech, _, sensed = sense(media, 2)
+    disk = media({2: sync_track(runs, cells, seed=seed, gaps=(2, 30))}, rpm=FASTEST)
+    tr, _, sensed = sense(disk, 2)
     rec = sensed.records
     assert sensed.status == 0
-    assert check(rec, mech.log, cell_cycles(media, 2, FASTEST)) >= 0.3
+    assert check(rec, tr["mech"], cell_cycles(disk, 2, FASTEST)) >= 0.3
     kinds = np.bincount(rec.kind, minlength=7)
     assert kinds[1] > 0 and kinds[tss.K_LONG] > 0
 
@@ -120,10 +118,10 @@ def test_one_cell_pulses_are_mostly_sensed_at_every_zone():
     rates = []
     for zone, track in sorted(ZONE_TRACKS.items()):
         cells = int(round(bits_per_revolution(zone, 300.0)))
-        media = Media({(0, 2 * track): sync_track(runs, cells, seed=zone)}, rpm=FASTEST)
-        mech, _, sensed = sense(media, 2 * track)
+        disk = media({2 * track: sync_track(runs, cells, seed=zone)}, rpm=FASTEST)
+        tr, _, sensed = sense(disk, 2 * track)
         rates.append(
-            check(sensed.records, mech.log, cell_cycles(media, 2 * track, FASTEST))
+            check(sensed.records, tr["mech"], cell_cycles(disk, 2 * track, FASTEST))
         )
     assert min(rates) >= 0.5
 
@@ -134,13 +132,13 @@ def test_sensed_syncs_are_placed_on_the_stream():
     rng = np.random.default_rng(5)
     runs = rng.choice([10, 11, 12, 40], 40).tolist()
     cells = int(round(bits_per_revolution(3, 300.0)))
-    media = Media({(0, 2): sync_track(runs, cells, seed=5, gaps=(2, 30))}, rpm=FASTEST)
-    _, mech, nib = rig(media, halftrack=2, timeout_us=TIMEOUT_US)
-    mech.log = []
+    disk = media({2: sync_track(runs, cells, seed=5, gaps=(2, 30))}, rpm=FASTEST)
+    _, drive, nib = rig(disk, halftrack=2, timeout_us=TIMEOUT_US)
+    drive.take_trace()
     cap = nib.stream(2)
     stream_only = cap.positions.copy()
     cap = nib.sense_syncs(2).attach(cap)
-    pos, true_runs = true_syncs(mech.log, cap.data)
+    pos, true_runs = true_syncs(drive.take_trace()["mech"], cap.data)
     want = dict(zip(pos.tolist(), true_runs.tolist()))
     assert set(cap.positions.tolist()) <= set(want)
     assert len(cap.positions) > len(stream_only)
@@ -152,7 +150,7 @@ def test_sensed_syncs_are_placed_on_the_stream():
 
 
 def test_capture_record_round_trips_with_the_sensor(g64, tmp_path):
-    _, _, nib = rig(Media.from_g64(g64), timeout_us=TIMEOUT_US)
+    _, _, nib = rig(g64_media(g64), timeout_us=TIMEOUT_US)
     cap = nib.stream(36)
     cap = nib.sense_syncs(36).attach(cap)
     cap.save(tmp_path / "s.npz")
@@ -164,13 +162,13 @@ def test_capture_record_round_trips_with_the_sensor(g64, tmp_path):
 
 def test_killer_track_exhausts_the_wait_budget():
     cells = int(round(bits_per_revolution(2, 300.0)))
-    _, _, sensed = sense(Media({(0, 36): np.ones(cells, np.uint8)}), 36, budget=4)
+    _, _, sensed = sense(media({36: np.ones(cells, np.uint8)}), 36, budget=4)
     assert sensed.status == tss.ST_KILLER and len(sensed.records.kind) == 0
 
 
 def test_full_records_end_the_pass(g64, monkeypatch):
     monkeypatch.setattr(tss, "REC_END_PAGE", tss.REC_PAGE + 1)
-    _, _, sensed = sense(Media.from_g64(g64), 36, revolutions=3)
+    _, _, sensed = sense(g64_media(g64), 36, revolutions=3)
     rec = sensed.records
     assert sensed.status == tss.ST_FULL
     assert len(rec.kind) == 256 // tss.RECLEN and (rec.count[1:] > 0).all()
@@ -178,7 +176,7 @@ def test_full_records_end_the_pass(g64, monkeypatch):
 
 def test_silent_drive_times_out(g64):
     """Motor off: no byte ready, so the idle bodies run the budget out."""
-    _, _, nib = rig(Media.from_g64(g64), timeout_us=TIMEOUT_US)
+    _, _, nib = rig(g64_media(g64), timeout_us=TIMEOUT_US)
     nib.mon.write(CODE_BASE, drivecode("tss_1571"))
     nib.mon.write(tss.ZP, bytes([0, 2, tss.REC_END_PAGE]))
     nib.mon.set_fast(True)
@@ -187,7 +185,7 @@ def test_silent_drive_times_out(g64):
 
 
 def test_refused_at_1_mhz_and_on_a_1541(g64, make_rig):
-    _, _, nib = rig(Media.from_g64(g64))
+    _, _, nib = rig(g64_media(g64))
     nib.mon.write(CODE_BASE, drivecode("tss_1571"))
     assert nib.mon.jsr(CODE_BASE)[0] == tss.ST_SLOW
     _, nib41 = make_rig("1541")
@@ -249,7 +247,7 @@ def test_records_parse_stamps_and_counts():
 
 
 def test_syncprobe_streams_then_senses(monkeypatch, capsys, g64, tmp_path):
-    cbm, mech = probe_rig(monkeypatch, Media.from_g64(g64), 9, timeout_us=TIMEOUT_US)
+    cbm, drive = probe_rig(monkeypatch, g64_media(g64), 9, timeout_us=TIMEOUT_US)
     path = tmp_path / "p.npz"
     args = ["syncprobe", "--dev", "9", "--halftrack", "4", "--save", str(path)]
     out = cli.main(args + ["--table"], cbm)
@@ -260,11 +258,11 @@ def test_syncprobe_streams_then_senses(monkeypatch, capsys, g64, tmp_path):
     assert all(row["cells"] > 0 for row in out["table"])
     back = Capture.load(path)
     assert back.records is not None and len(back.positions) == out["syncs"]
-    assert mech.halftrack == 4 and mech.bumps == 0
+    assert drive.halftrack == 4 and drive.bumps == 0
 
 
 def test_syncprobe_refuses_other_models(monkeypatch, g64):
-    cbm, _ = probe_rig(monkeypatch, Media.from_g64(g64), 36, timeout_us=TIMEOUT_US)
+    cbm, _ = probe_rig(monkeypatch, g64_media(g64), 36, timeout_us=TIMEOUT_US)
     monkeypatch.setattr(streamprobe, "identify_model", lambda cbm, dev: "1541")
     with pytest.raises(ValueError, match="needs a 1571"):
         cli.main(["syncprobe", "--dev", "9"], cbm)

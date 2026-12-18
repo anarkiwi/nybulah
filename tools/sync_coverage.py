@@ -13,6 +13,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.drive import MECH_SYNC
 from vagrant_moses.images.capture import trailing_ones
 from vagrant_moses.images.gcr import bits_per_revolution, to_bits
 
@@ -25,9 +26,11 @@ from test_stream import rig, sdr_writes  # noqa: E402
 
 from nybulah.analysis import pattern as pt  # noqa: E402
 from nybulah.pattern import _load_truth  # noqa: E402  pylint: disable=protected-access
-from nybulah.simdisk import Media, log_bytes, sync_track  # noqa: E402
+from nybulah.sim import PA_2MHZ, VIA1, VIA2  # noqa: E402
+from nybulah.simdisk import log_bytes, media, sync_track  # noqa: E402
 
 STREAM_MHZ = 2
+VIA_SPAN = 0x400
 
 
 def pattern_track(halftrack, cells, truth_path=None):
@@ -36,24 +39,38 @@ def pattern_track(halftrack, cells, truth_path=None):
     return np.concatenate((truth.bits, pt.gap_bits(cells - len(truth.bits))))
 
 
+def via_accesses(acc, base, regs, write):
+    """A trace's accesses of a VIA's registers ``regs`` (writes or reads)."""
+    addr = acc["addr"].astype(np.int64)
+    hit = (addr & ~(VIA_SPAN - 1) == base) & np.isin(addr & 0xF, regs)
+    return acc[hit & (acc["write"] == write) & (acc["dummy"] == 0)]
+
+
+def cycle_times(acc, start, cycles):
+    """Media microseconds of drive ``cycles`` from ``start``, ``(cycle, us, hz)`` at
+    the trace's start, the clock following the traced VIA1 PA5 writes."""
+    switch = via_accesses(acc, VIA1, (1, 15), 1)
+    edges = np.r_[start[0], switch["cycle"].astype(np.int64) + 1]
+    mhz = np.r_[start[2] / 1e6, np.where(switch["value"] & PA_2MHZ, 2.0, 1.0)]
+    at = np.r_[start[1], start[1] + np.cumsum(np.diff(edges) / mhz[:-1])]
+    k = np.searchsorted(edges, cycles, "right") - 1
+    return at[k] + (np.asarray(cycles) - edges[k]) / mhz[k]
+
+
 def streamed(halftrack, track, rpm, revolutions):
     """(capture, mechanism log, SDR write times, SYNC reads (time, pc)) of one stream."""
-    cbm, mech, nib = rig(Media({(0, halftrack): track}, rpm=rpm), halftrack=halftrack)
-    writes = sdr_writes(cbm)
-    reads, read = [], mech.read
-
-    def on_read(fdc, reg, cycles, pc=-1):
-        if not fdc and reg == 0:
-            reads.append((cbm.drive.time(cycles), cbm.drive.mpu.pc))
-        return read(fdc, reg, cycles, pc)
-
-    mech.read = on_read
+    _, drive, nib = rig(media({halftrack: track}, rpm=rpm), halftrack=halftrack)
     nib.seek(halftrack)
-    mech.log = []
-    del writes[:], reads[:]
+    drive.take_trace()
+    start = drive.cycles, drive.now_us, drive.hz
     cap = nib.stream(halftrack, revolutions=revolutions)
     assert cap.stream_status == {"adapter": "done", "drive": "done"}, cap.stream_status
-    return cap, mech.log, np.array([cbm.drive.time(c) for c in writes]), reads
+    tr = drive.take_trace()
+    acc, inst = tr["access"], tr["inst"]
+    sync = via_accesses(acc, VIA2, (0,), 0)["cycle"].astype(np.int64)
+    pcs = inst["pc"][np.searchsorted(inst["cycle"], sync, "right") - 1]
+    reads = list(zip(cycle_times(acc, start, sync), pcs.tolist()))
+    return cap, tr["mech"], cycle_times(acc, start, sdr_writes(tr)), reads
 
 
 def coverage(halftrack, track, rpm, revolutions=2):
@@ -70,7 +87,8 @@ def coverage(halftrack, track, rpm, revolutions=2):
     rtimes = np.array([t for t, _ in reads])
     addrs, names = labels()
     rows = []
-    for _, start, end, ones in (e for e in log if e[0] == "sync"):
+    syncs = log[log["kind"] == MECH_SYNC]
+    for start, end, ones in zip(syncs["t0"], syncs["t1"], syncs["value"].tolist()):
         pos = int(np.searchsorted(times, end)) - first
         if not 0 < pos < len(want):
             continue
@@ -84,7 +102,7 @@ def coverage(halftrack, track, rpm, revolutions=2):
                 STREAM_MHZ * (end - w),
                 pos in reported,
                 STREAM_MHZ * (rtimes[i + 1] - rtimes[i]),
-                names[max(bisect.bisect_right(addrs, reads[i][1] - 1) - 1, 0)],
+                names[max(bisect.bisect_right(addrs, reads[i][1]) - 1, 0)],
             )
         )
     return rows

@@ -3,8 +3,9 @@ simulated IEC bus, xum1541 transfers), SimMonitor (drive calls without a bus) an
 DOSBus (DOS-level drives with boot and command times, for bus scripts).
 """
 
-from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA, IEC_SRQ, OpenCBMError
-from .sim import LSNADR, TLKADR, Bus, HostGone, SimTimeout, dos_state, make, returned
+from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA, OpenCBMError
+from .sim import LSNADR, TLKADR, Bus, HostGone, SimTimeout, dos_call, make, returned
+from .sim import reset as reset_drive
 
 INF = float("inf")
 NEVER = 1 << 62
@@ -153,9 +154,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         """Pulse RESET; the adapter releases its lines and DOS reinitialises."""
         self.bus.host_lines = 0
         for dev, d in self.drives.items():
-            d.reset()
-            d.halted = True
-            dos_state(d, dev)
+            reset_drive(d)
             self.pending[dev] = max(self.pending[dev] - 1, 0)
 
     def upload(self, dev, addr, data):
@@ -172,7 +171,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
     def command(self, dev, cmd):
         """Only M-E is modelled; like the xum1541, the host keeps CLK afterwards."""
         assert cmd[:3] == b"M-E"
-        self._dos(dev).call(cmd[3] | cmd[4] << 8)
+        dos_call(self._dos(dev), cmd[3] | cmd[4] << 8)
         self.pending[dev] = self.boots[dev]
         self._atn(dev)
         self.bus.host_lines |= IEC_CLOCK
@@ -295,7 +294,7 @@ class SimMonitor:
     def jsr(self, addr):
         """Run a subroutine to its rts; return (A, X, Y)."""
         d = self.drive
-        d.call(addr)
+        dos_call(d, addr)
         start = end = d.cycles
         end += self.budget + 1
         while not d.halted and d.cycles < end:

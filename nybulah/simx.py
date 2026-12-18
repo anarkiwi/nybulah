@@ -1,11 +1,13 @@
 """Timed co-simulation of X (drive/proto_x.inc) and burst X (proto_xb.inc) with xum1541.
 
-Times in us; port accesses happen mid final cycle, assertions are instant, releases read
-asserted for `rise`. SimX mirrors the firmware's go, SYNC detection and pair timing (the
-burst model in its integer clocks); `python -m nybulah.simx` prints the timing tables.
+Times in us on a native drive's timed wires: the adapter's line changes go on them at
+their times and it samples them with ``lines_at``. SimX mirrors the firmware's go, SYNC
+detection and pair timing (the burst model in its integer clocks); `python -m
+nybulah.simx` prints the timing tables.
 """
 
 import argparse
+import bisect
 import dataclasses
 import math
 from collections import Counter
@@ -13,22 +15,9 @@ from functools import cached_property
 
 import numpy as np
 
-from .fastx import PA_2MHZ
-from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA, IEC_SRQ, OpenCBMError
-from .sim import (
-    CIA,
-    IO_ACCESS_CYCLE,
-    PB_ATN_IN,
-    PB_CLK_IN,
-    PB_DATA_IN,
-    VIA1,
-    Bus,
-    Drive1541,
-    Drive1571,
-    Drive1581,
-    HostGone,
-    IdleDOSDrive,
-)
+from .opencbm import IEC_CLOCK, IEC_DATA, IEC_SRQ, OpenCBMError
+from .sim import PA_2MHZ, VIA1, Bus, HostGone, IdleDOSDrive, bits, names
+from .sim import make as make_drive
 from .simhost import SimCBM
 
 SEND_SCHEDULE = (0, 13, 25, 35, 47, 57)
@@ -46,6 +35,11 @@ XB_RECV_PERIOD = 52
 XB_SEND_PAIRS = ((1, 3), (5, 7), (0, 2), (4, 6))
 XB_RECV_PAIRS = ((5, 7), (4, 6), (1, 3), (0, 2))
 AVR_RISE, AVR_POLL, AVR_SYNC, AVR_FOUND = 16, 6, 1, 4
+WATCH = ("atn", "clk", "data", "srq")
+# drive cycles from a line change to the instruction boundary run_until stops at
+STOP_LAG = 8
+HOST_KEEP_US = 100.0
+DRIVE_KW = ("read_jitter", "disk", "halftrack", "expansion", "wd")
 
 
 class XError(OpenCBMError):
@@ -239,245 +233,7 @@ class BurstTiming:
         )
 
 
-LINES = (IEC_DATA, IEC_CLOCK, IEC_SRQ)
-HISTORY, SCHEDULED = 16, 64
-
-
-class TimedBus(Bus):
-    """Bus whose lines carry per-source edge history in microseconds; listeners see
-    every host change as (lines, t)."""
-
-    def __init__(self, rise=0.5):
-        self.rise = rise
-        self.edges = {}
-        self.clock = lambda: 0.0
-        self.version = 0
-        self._host = 0
-        self.listeners = []
-        super().__init__()
-
-    @property
-    def host_lines(self):
-        """Lines the adapter asserts."""
-        return self._host
-
-    @host_lines.setter
-    def host_lines(self, value):
-        self.drive_host(value, self.clock())
-
-    def drive_host(self, value, t):
-        """Set the adapter's asserted lines at time t."""
-        self._host = value
-        self.record("host", value, t)
-        for listen in self.listeners:
-            listen(value, t)
-
-    def record(self, src, value, t):
-        """Note source src asserting the lines in value from time t."""
-        keep = SCHEDULED if isinstance(src, tuple) else HISTORY
-        for line in LINES:
-            hist = self.edges.setdefault((src, line), [(-math.inf, False)])
-            state = bool(value & line)
-            if hist[-1][1] != state:
-                hist.append((max(t, hist[-1][0]), state))
-                del hist[:-keep]
-                self.version += 1
-
-    def schedule(self, src, changes, t):
-        """Replace src's changes after t with changes [(time, lines)]; src is a tuple
-        (scheduled sources keep a longer history)."""
-        for line in LINES:
-            hist = self.edges.get((src, line))
-            while hist and len(hist) > 1 and hist[-1][0] > t:
-                hist.pop()
-        for at, value in changes:
-            self.record(src, value, at)
-        self.version += 1
-
-    def _holds(self, hist, t):
-        for ti, si in reversed(hist):
-            if ti <= t:
-                return si or t < ti + self.rise
-        return False
-
-    def level(self, t):
-        """Wired-OR line state at time t."""
-        v = self._host & IEC_ATN
-        for (_, line), hist in self.edges.items():
-            if not v & line and self._holds(hist, t):
-                v |= line
-        for d in self.devices:
-            if not isinstance(d, TimedDrive1541):
-                v |= d.drive_lines()
-        return v
-
-    def settles(self, t):
-        """Earliest time after t at which any line's level changes, else inf."""
-        return min(
-            (
-                ti + (0 if si else self.rise)
-                for hist in self.edges.values()
-                for ti, si in hist[1:]
-                if t < ti + (0 if si else self.rise)
-            ),
-            default=math.inf,
-        )
-
-    def lines(self):
-        return self.level(self.clock())
-
-
-class TimedDrive1541(Drive1541):
-    """1541 on a TimedBus: timestamps port writes and reads the bus at access time."""
-
-    TIMED = True
-
-    def __init__(self, *args, cyc=1.0, read_jitter=0.0, seed=0, **kw):
-        self.cyc, self.read_jitter = cyc, read_jitter
-        self.rng = np.random.default_rng(seed)
-        self.t_access = 0.0
-        self._pb = 0
-        self._t0, self._c0 = 0.0, 0
-        super().__init__(*args, **kw)
-        self.bus.clock = lambda: self.time(self.cycles)
-        self._atn = False
-        if isinstance(self.bus, TimedBus):
-            self.bus.listeners.append(self._atn_change)
-
-    def _atn_change(self, lines, t):
-        """ATN acknowledge is combinational: DATA follows the host's ATN at once."""
-        atn = bool(lines & IEC_ATN)
-        if atn != self._atn:
-            self._atn = atn
-            self.bus.record(self, self.via_lines(), t)
-
-    def time(self, cycles):
-        """Microseconds at a cycle count, across clock-speed changes."""
-        return self._t0 + (cycles - self._c0) * self.cyc
-
-    def set_cyc(self, cyc):
-        """Change the CPU clock period from the current cycle onwards."""
-        self._t0, self._c0, self.cyc = self.time(self.cycles), self.cycles, cyc
-
-    def cycle_at(self, t):
-        """Cycle count (fractional) at time t."""
-        return self._c0 + (t - self._t0) / self.cyc
-
-    @property
-    def pb_out(self):
-        """VIA1 port B outputs."""
-        return self._pb
-
-    @pb_out.setter
-    def pb_out(self, value):
-        self._pb = value
-        if isinstance(self.bus, TimedBus):
-            self.bus.record(self, self.via_lines(), self.t_access)
-
-    def next_access(self):
-        """Time of the next instruction's port access."""
-        op = self.read(self.mpu.pc)
-        return self.time(self.cycles + self.mpu.cycletime[op] - 0.5)
-
-    def step(self):
-        """Execute one instruction with its access time set."""
-        if not self.halted:
-            self.t_access = self.next_access()
-        return super().step()
-
-    def port_b(self):
-        """Port B with the bus sampled at the access time (plus jitter)."""
-        dt = self.rng.uniform(-1, 1) * self.read_jitter if self.read_jitter else 0
-        bus = self.bus.level(self.t_access + dt)
-        v = self.pb_out | ((self.device - 8) & 3) << 5
-        v |= PB_DATA_IN if bus & IEC_DATA else 0
-        v |= PB_CLK_IN if bus & IEC_CLOCK else 0
-        return v | (PB_ATN_IN if bus & IEC_ATN else 0)
-
-
-class TimedDrive1571(TimedDrive1541):
-    """1571 on a TimedBus; VIA1 PA5 (or cyc=0.5) selects 2 MHz.
-
-    The CIA's output changes go on the bus as scheduled edges (cycle n at mid-cycle,
-    like port accesses), redone after every CIA or port A write. In input mode it
-    samples SRQ once per cycle: a host low pulse that a sample sees, then a sample
-    seeing SRQ released, shift DATA at that sample in.
-    """
-
-    MODEL, EXPANSION = Drive1571.MODEL, Drive1571.EXPANSION
-    PA_TRK0, port_a = Drive1571.PA_TRK0, Drive1571.port_a
-
-    def __init__(self, *args, **kw):
-        super().__init__(*args, **kw)
-        self._srq = []
-        if isinstance(self.bus, TimedBus):
-            self.bus.listeners.append(self._host_change)
-
-    def _host_change(self, lines, t):
-        state = bool(lines & IEC_SRQ)
-        if (self._srq[-1][1] if self._srq else False) != state:
-            self._srq.append((t, state))
-
-    def _sample(self, t):
-        """First CIA sample cycle at or after time t."""
-        return math.ceil(self.cycle_at(t) - 0.5)
-
-    def _cia_inputs(self, c):
-        """Shift in the host's SRQ rises sampled up to cycle c."""
-        q = self._srq
-        while len(q) >= 2 and q[0][1] and not q[1][1]:
-            (ta, _), (tr, _) = q[0], q[1]
-            low, high = self._sample(ta), self._sample(tr + self.bus.rise)
-            if high > c:
-                return
-            if len(q) > 2 and self.time(high + 0.5) >= q[2][0]:
-                del q[1:3]  # no sample sees SRQ high before the next fall
-                continue
-            del q[:2]
-            if low < high and not self.fsdir():
-                level = self.bus.level(self.time(high + 0.5))
-                self.cia.edge(0 if level & IEC_DATA else 1)
-        if q and not q[0][1]:
-            del q[0]
-
-    def read(self, addr):
-        """CPU read; CIA reads see the host's SRQ clocking so far."""
-        if self._kind[addr] == CIA:
-            self._cia_inputs(self.cycles + IO_ACCESS_CYCLE)
-        return super().read(addr)
-
-    def write(self, addr, value):
-        """CPU write; port A applies PA5 to the clock, CIA and port A writes
-        reschedule the CIA's bus edges."""
-        k, reg = self._kind[addr], self._phys[addr] & 0xF
-        if k == CIA:
-            self._cia_inputs(self.cycles + IO_ACCESS_CYCLE)
-        super().write(addr, value)
-        porta = k == VIA1 and reg in (1, 15)
-        if porta:
-            self.set_cyc(0.5 if value & PA_2MHZ else 1.0)
-            if self.mech is not None:
-                self.mech.due = self.cycles
-        if porta or k == CIA:
-            self._cia_schedule(self.cycles + IO_ACCESS_CYCLE)
-
-    def _cia_schedule(self, c):
-        cia, fsdir = self.cia, self.fsdir()
-        u1, _, pend, *_ = cia.advance(c)
-        p = cia.latch + 1
-        steps = range(0 if u1 < 0 else 16 * (2 if pend >= 0 else 1))
-        cycles = sorted({c} | {u1 + k * p for k in steps if u1 + k * p > c})
-        changes = [(self.time(n + 0.5), cia.lines(n, fsdir)) for n in cycles]
-        self.bus.schedule((self, "cia"), changes, self.time(c + 0.5))
-
-    def reset(self):
-        super().reset()
-        self._srq.clear()
-        if isinstance(self.bus, TimedBus):
-            self.bus.schedule((self, "cia"), [(self.time(self.cycles), 0)], -math.inf)
-
-
-class SimX(SimCBM):
+class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
     """SimCBM plus the xum1541 X model (x_*, x2_* at 2 MHz) and burst X (xb_*, xb2_*).
 
     skew shifts adapter offsets; ppm scales burst offsets (adapter clock error); faults:
@@ -485,11 +241,13 @@ class SimX(SimCBM):
     vanish_at: byte ordinal. firmware < 10 lacks burst X.
     """
 
-    def __init__(self, drive, dev=8, timing=None, seed=0, **kw):
-        super().__init__(drive, dev, kw.pop("budget", 4_000_000))
+    def __init__(  # pylint: disable=too-many-arguments
+        self, drive, dev=8, timing=None, seed=0, bus=None, **kw
+    ):
+        super().__init__(drive, dev, kw.pop("budget", 4_000_000), bus=bus)
         slice_us = kw.pop("slice_us", Timing.slice)
         timeout_us = kw.pop("timeout_us", Timing.timeout)
-        self.timing = timing or Timing(drive.cyc, slice=slice_us, timeout=timeout_us)
+        self.timing = timing or Timing(self.cyc, slice=slice_us, timeout=timeout_us)
         self.rng = np.random.default_rng(seed)
         self.firmware = kw.pop("firmware", 10)
         if kw:
@@ -498,6 +256,12 @@ class SimX(SimCBM):
         self.vanish_at = None
         self.now, self.ordinal, self._go = 0.0, 0, False
         self.count = Counter()
+        self._events, self._calm = [], 0.0
+
+    @property
+    def cyc(self):
+        """The drive's cycle in us."""
+        return 1e6 / self.drive.hz
 
     @property
     def retracts(self):
@@ -517,14 +281,33 @@ class SimX(SimCBM):
             return self.firmware >= 10
         return hasattr(self, f"{protocol}_read")
 
+    def level(self, t):
+        """IEC bits asserted on the bus at t, as the wires know it now."""
+        return bits(self.drive.lines_at(t))
+
+    def drive_host(self, value, t):
+        """Hold the adapter's lines ``value`` (IEC bits) from t."""
+        bus = self.bus
+        released = bus.host_lines & ~value
+        bus._host = value  # pylint: disable=protected-access
+        bus.wires.set_lines(at_us=t, **names(value | bus.peer_lines()))
+        if released & IEC_SRQ:
+            for p in bus.peers:
+                p.srq_rise()
+        self._events = [e for e in self._events if e > t - HOST_KEEP_US]
+        for e in (t, t + self.drive.rise_us):
+            bisect.insort(self._events, e)
+
+    def _settled(self):
+        """When the adapter's last change has settled on the bus."""
+        return self._events[-1] if self._events else 0.0
+
     def iec_poll(self):
         """Bus lines; a halted drive's clock catches up with the host's and on
-        until the host's last edges have settled."""
+        until the last changes, the host's and its own, have settled."""
         d = self.drive
         if d.halted:
-            t = max(self.bus.clock(), self.now)
-            t = max(t, min(self.bus.settles(t), t + self.bus.rise))
-            d.cycles = max(d.cycles, math.ceil(d.cycle_at(t)))
+            self._advance(max(self.now, self._settled(), d.now_us + d.rise_us))
         return super().iec_poll()
 
     def host_wait(self, seconds):
@@ -533,33 +316,48 @@ class SimX(SimCBM):
         self._advance(self.now)
 
     def _advance(self, t):
+        """Run the drive until its line changes up to t are on the wires."""
         d = self.drive
-        while not d.halted and d.next_access() < t:
-            d.step()
+        while d.now_us < t:
+            n = math.ceil((t - d.now_us) * d.hz * 1e-6)
+            if d.halted:
+                d.run(n)
+            elif d.run_until(WATCH, n)[0] == "changed":
+                self._calm = d.now_us + d.rise_us
 
-    def _host(self, value, t):
-        self.bus.drive_host(value, t)
+    def _steady(self, at, end):
+        """Time up to which the bus level from ``at`` holds (at most end), inf when
+        nothing can change it again: the drive runs to its next change."""
+        d = self.drive
+        if at < self._calm:
+            return at
+        i = bisect.bisect_right(self._events, at)
+        host = self._events[i] if i < len(self._events) else math.inf
+        if d.halted:
+            return host
+        bound = min(host, end)
+        while d.now_us < bound and not d.halted:
+            n = math.ceil((bound - d.now_us) * d.hz * 1e-6)
+            if d.run_until(WATCH, n)[0] == "changed":
+                self._calm = d.now_us + d.rise_us
+                return max(at, d.now_us - STOP_LAG * self.cyc)
+        return host if d.halted else max(at, min(d.now_us, host))
 
-    def _poll_until(self, line, state, t0, deadline, poll=None, phase=None):
+    def _poll_until(  # pylint: disable=too-many-arguments
+        self, line, state, t0, deadline, poll=None, phase=None
+    ):
         """First poll instant in [t0, deadline] seeing line in state, else None; polls
         every poll us (the timing's by default) from t0 + phase (random by default)."""
-        p, s, bus = poll or self.timing.poll, self.timing.sync, self.bus
+        p, s = poll or self.timing.poll, self.timing.sync
         t = t0 + (self.rng.uniform(0, p) if phase is None else phase)
         while t <= deadline:
             self._advance(t - s)
-            if bool(bus.level(t - s) & line) == state:
+            if bool(self.level(t - s) & line) == state:
                 return t
-            seen = bus.version
-            nxt = min(
-                bus.settles(t - s),
-                math.inf if self.drive.halted else self.drive.next_access(),
-            )
-            if nxt == math.inf:
+            steady = self._steady(t - s, deadline - s)
+            if steady == math.inf:
                 return None
-            if nxt > t - s + p and bus.version == seen:
-                t += math.ceil((nxt - (t - s)) / p) * p
-            else:
-                t += p
+            t += max(1, math.ceil((steady - (t - s)) / p)) * p
         return None
 
     def unplug(self, after_bytes, edges=3):
@@ -576,20 +374,22 @@ class SimX(SimCBM):
         if self.vanish_at in span:
             self.vanish_at = None
             raise HostGone("adapter vanished")
-        self.now = max(self.now, self.drive.time(self.drive.cycles))
+        d = self.drive
+        self.now = max(self.now, d.now_us)
+        self._calm = max(self._calm, d.now_us + d.rise_us)
         self.now += sum(self.pause.pop(i, 0.0) for i in span)
         start = self.now
         grace = GRACE * self.timing.cyc
         while True:
             if not self._go:
-                self._host(go, self.now)
+                self.drive_host(go, self.now)
                 self._go = True
             end = self.now + self.timing.slice
             t = self._poll_until(line, False, self.now, end)
             if t is not None:
                 t = self._poll_until(line, True, t, end)
             if t is None:
-                self._host(0, end)
+                self.drive_host(0, end)
                 self._go = False
                 self.count["retracts"] += 1
                 t = self._poll_until(line, True, end, end + grace)
@@ -606,10 +406,15 @@ class SimX(SimCBM):
         return f[1] if f and f[0] == k else 0
 
     def _fail(self, e, partial):
-        self._host(0, self.now)
+        self.drive_host(0, self.now)
         self._go = False
         e.partial = bytes(partial)
         return e
+
+    def _sample_at(self, at):
+        """Bus at the adapter's sample instant at."""
+        self._advance(at)
+        return self.level(at)
 
     def x_read(self, size, timing=None):
         """Drive -> host transfer of size bytes."""
@@ -620,13 +425,12 @@ class SimX(SimCBM):
                 t = self._sync()
             except (XTimeout, HostGone) as e:
                 raise self._fail(e, out)
-            self._host(0, t + 2 / 16)
+            self.drive_host(0, t + 2 / 16)
             self._go = False
-            samples = []
-            for k, off in enumerate(tm.sample):
-                at = t + off + self.skew - tm.sync
-                self._advance(at)
-                samples.append(self.bus.level(at) ^ self._flip(k))
+            samples = [
+                self._sample_at(t + off + self.skew - tm.sync) ^ self._flip(k)
+                for k, off in enumerate(tm.sample)
+            ]
             out.append(decode(samples, SEND_PAIRS))
             self.now = t + tm.sample[3] + tm.turn
         return bytes(out)
@@ -641,10 +445,10 @@ class SimX(SimCBM):
             except (XTimeout, HostGone) as e:
                 raise self._fail(e, data[:i])
             for k, v in enumerate(encode(b, RECV_PAIRS)):
-                self._host(v ^ self._flip(k), t + tm.drive[k] + self.skew)
+                self.drive_host(v ^ self._flip(k), t + tm.drive[k] + self.skew)
             self.now = t + tm.drive[4] + self.skew
             self._go = False
-            self._host(0, self.now)
+            self.drive_host(0, self.now)
             self.now += tm.turn
         self._advance(self.now)
 
@@ -675,7 +479,7 @@ class SimX(SimCBM):
                 t = self._sync(n, go, line)
             except (XTimeout, HostGone) as e:
                 raise self._fail(e, out)
-            self._host(0, t + (AVR_FOUND + 2) / 16)
+            self.drive_host(0, t + (AVR_FOUND + 2) / 16)
             self._go = False
             self.count["bursts"] += 1
             self.now = burst(t, n, first, out) + self.timing.turn
@@ -695,11 +499,11 @@ class SimX(SimCBM):
             except (XTimeout, HostGone) as e:
                 raise self._fail(e, data[:j])
             self.count["bursts"] += 1
+            at = t
             for at, lines in changes(t, burst, first):
-                self._advance(at)
-                self._host(lines, at)
+                self.drive_host(lines, at)
             self._go = False
-            self.now = at + self.timing.turn  # pylint: disable=undefined-loop-variable
+            self.now = at + self.timing.turn
         self._advance(self.now)
 
     def xb_read(self, size, f=None):
@@ -708,14 +512,14 @@ class SimX(SimCBM):
         bt = self._burst_timing(f)
 
         def burst(t, n, first, out):
+            at = t
             for i in range(n):
                 samples = []
                 for k, off in enumerate(bt.sample):
                     at = self._clock(t, off + i * bt.send_period) - bt.sync / 16
-                    self._advance(at)
-                    samples.append(self.bus.level(at) ^ self._flip(k, first + i))
+                    samples.append(self._sample_at(at) ^ self._flip(k, first + i))
                 out.append(decode(samples, XB_SEND_PAIRS))
-            return at  # pylint: disable=undefined-loop-variable
+            return at
 
         return self._read_bursts(size, burst)
 
@@ -758,39 +562,41 @@ class SimX(SimCBM):
         self.xb_write(data, 8)
 
 
-class TimedDrive1581(TimedDrive1571, Drive1581):
-    """1581 on a TimedBus: always 2 MHz, port B and FSDIR in the CIA."""
-
-    MODEL, EXPANSION = Drive1581.MODEL, Drive1581.EXPANSION
-    port_a = Drive1581.port_a
-
-    def __init__(self, *args, cyc=0.5, **kw):
-        self._srq = []
-        super().__init__(*args, cyc=cyc, **kw)
+def native(model="1541", dev=8, cyc=1.0, **kw):
+    """A native drive for the adapter at device dev; a 1571 with cyc 0.5 has DOS
+    at 2 MHz. ``kw`` for ``sim.make``."""
+    drive = make_drive(model, unit=dev, **kw)
+    if model == "1571" and cyc < 1:
+        drive.poke(VIA1 + 1, drive.peek(VIA1 + 1) | PA_2MHZ)
+    return drive
 
 
-TIMED = {Drive1541: TimedDrive1541, Drive1571: TimedDrive1571}
-TIMED[Drive1581] = TimedDrive1581
-MODELS = {"1541": TimedDrive1541, "1571": TimedDrive1571, "1581": TimedDrive1581}
-
-
-def adapter(protocol, cls=Drive1541, device=8, bus=None, **drive_kw):
-    """SimX on a TimedBus for s3, else SimCBM, around a new cls drive."""
+def adapter(protocol, model="1541", device=8, **drive_kw):
+    """SimX (timed, rise 0.5 us) for s3, else SimCBM, around a new native drive."""
     if protocol != "s3":
-        return SimCBM(cls(device=device, bus=bus or Bus(), **drive_kw), dev=device)
-    drive = TIMED[cls](device=device, bus=bus or TimedBus(), **drive_kw)
-    return SimX(drive, device)
+        return SimCBM(native(model, device, **drive_kw), dev=device)
+    drive_kw.setdefault("rise_us", 0.5)
+    return SimX(native(model, device, **drive_kw), device)
+
+
+def timed(model, cyc, rise, dev, kw):
+    """(drive, bus): a timed native drive alone on a new bus, taking read_jitter
+    (us), disk, halftrack, expansion and wd out of kw; the jitter seeded by kw's seed.
+    """
+    drive_kw = {k: kw.pop(k) for k in DRIVE_KW if k in kw}
+    jitter = drive_kw.pop("read_jitter", 0.0)
+    drive = native(model, dev, cyc, rise_us=rise, **drive_kw)
+    drive.set_jitter(jitter, kw.get("seed", 0))
+    return drive, Bus([drive])
 
 
 def make(model="1541", cyc=1.0, rise=0.5, peers=0, dev=8, **kw):
-    """SimX with a timed drive (and idle DOS peers) on a fresh bus."""
-    bus = TimedBus(rise)
-    cls = MODELS[model]
-    cyc = 0.5 if model == "1581" else cyc
-    drive = cls(device=dev, bus=bus, cyc=cyc, read_jitter=kw.pop("read_jitter", 0.0))
+    """SimX with a timed drive (and idle DOS peers) on a fresh bus; ``kw`` for SimX
+    and ``timed``."""
+    drive, bus = timed(model, cyc, rise, dev, kw)
     for _ in range(peers):
         IdleDOSDrive(bus)
-    return SimX(drive, dev, **kw)
+    return SimX(drive, dev, bus=bus, **kw)
 
 
 def report(cyc):

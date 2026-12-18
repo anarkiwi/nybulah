@@ -26,7 +26,6 @@ from nybulah.analysis.mfm import (
     wd_write_sector,
     wd_write_track,
 )
-from nybulah.simwd import DRQ_WINDOW
 
 REFRAME = pathlib.Path(__file__).parent / "data" / "rt1581" / "reframe-1581-39.npz"
 
@@ -213,10 +212,16 @@ def test_read_track_view_frames_and_reframes():
     assert not np.array_equal(view[: len(noise)], noise[: len(view)])
 
 
+@pytest.mark.xfail(
+    reason="vagrant-moses: the WD1772 timing constants in Python (DRQ_WINDOW)",
+    strict=True,
+)
 def test_read_track_view_matches_the_1581():
     """1581 cylinder 39 Read Track: side 0 sector 1's data (an off-phase C2 at byte 9.6)
     and side 1 sector 1's ID (one at byte 4.4) read as modelled, or with the byte
     before a short DRQ interval lost to a drive reading within DRQ_WINDOW."""
+    from vagrant_moses.drive import DRQ_WINDOW  # pylint: disable=no-name-in-module
+
     hw = np.load(REFRAME)
     for body, after, got, short in (
         (np.r_[mfm.DAM, hw["ref"]], [0xFF], hw["data_exact"], hw["data_short"]),

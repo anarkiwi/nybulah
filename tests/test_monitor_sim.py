@@ -43,11 +43,11 @@ def test_jsr_returns_registers(proto):
 def test_zero_page_restored(proto):
     cbm = make_cbm(proto=proto)
     saved = bytes(range(0x11, 0x17))
-    cbm.drive.load(0x30, saved)
+    cbm.drive.write(0x30, saved)
     with Monitor(cbm, 10, proto) as mon:
         mon.read(BASE, 2)
     cbm.settle()
-    assert cbm.drive.dump(0x30, len(saved)) == saved
+    assert cbm.drive.read(0x30, len(saved)) == saved
 
 
 @pytest.mark.parametrize("proto", ["s1", "s3"])

@@ -12,8 +12,8 @@ from nybulah.bus import recover
 from nybulah.link import WATCHDOG_IDLE_S
 from nybulah.monitor import DriveLost, Monitor, answers
 from nybulah.nibbler import READ
-from nybulah.sim import LISTEN, LSNADR, Drive1541
-from nybulah.simdisk import Media
+from nybulah.sim import LISTEN, LSNADR, make
+from nybulah.simdisk import media
 from nybulah.simhost import SimCBM
 
 HALFTRACK = 40
@@ -21,20 +21,20 @@ JMP = 0x4C
 
 
 def test_dos_answers_only_its_listen_address():
-    cbm = SimCBM(Drive1541(device=9), dev=9)
+    cbm = SimCBM(make(unit=9), dev=9)
     assert answers(cbm.status(9))
-    cbm.drive.write(LSNADR, 0x0D)
+    cbm.drive.poke(LSNADR, 0x0D)
     assert cbm.status(9).startswith("99")
     cbm.reset()
-    assert answers(cbm.status(9)) and cbm.drive.read(LSNADR) == LISTEN | 9
+    assert answers(cbm.status(9)) and cbm.drive.peek(LSNADR) == LISTEN | 9
 
 
 def test_idle_out_mid_session_is_lost_and_reset():
-    cbm, _, nib = rig(Media({}), halftrack=HALFTRACK, timeout_us=2_000_000)
+    cbm, _, nib = rig(media(), halftrack=HALFTRACK, timeout_us=2_000_000)
     nib.capture(HALFTRACK, timing="none")
-    assert cbm.drive.read(LSNADR) != LISTEN | 9
+    assert cbm.drive.peek(LSNADR) != LISTEN | 9
     cbm.host_wait(1.2 * WATCHDOG_IDLE_S)
-    assert cbm.drive.halted and cbm.drive.responsive and answers(cbm.status(9))
+    assert cbm.drive.halted and cbm.responsive(9) and answers(cbm.status(9))
     with pytest.raises(DriveLost, match="no command for .* the 1571 nibbler") as e:
         nib.close()
     assert answers(e.value.recovered) and answers(cbm.status(9))
@@ -43,7 +43,7 @@ def test_idle_out_mid_session_is_lost_and_reset():
 
 
 def test_stuck_routine_is_named_and_reset():
-    cbm, _, nib = rig(Media({}), halftrack=HALFTRACK, timeout_us=2_000_000)
+    cbm, _, nib = rig(media(), halftrack=HALFTRACK, timeout_us=2_000_000)
     nib.capture(HALFTRACK, timing="none")
     nib.mon.write(READ, bytes([JMP, READ & 0xFF, READ >> 8]))
     with pytest.raises(DriveLost, match=r"J \$0303 \(read\) failed") as e:
@@ -64,7 +64,7 @@ def test_routine_names(make_rig):
 def test_lost_drive_that_stays_silent(monkeypatch):
     monkeypatch.setattr(monitor, "recover", functools.partial(recover, timeout=0.01))
     t = [0.0]
-    cbm = SimCBM(Drive1541(device=9, resets_to_boot=3), dev=9)
+    cbm = SimCBM(make(unit=9), dev=9, resets_to_boot=3)
     mon = Monitor(cbm, 9, "s1", clock=lambda: t[0])
     mon.start()
     mon.holding = "a session"

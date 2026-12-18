@@ -13,7 +13,8 @@ from vagrant_moses.images import D64, d64_to_g64
 
 from nybulah import cli, ramcheck
 from nybulah.nibbler import HOME_HALFTRACK, Capture, Nibbler, TrackError
-from nybulah.simdisk import SENSOR_EDGES, Media, disk_drive
+from nybulah.sim import make
+from nybulah.simdisk import SENSOR_EDGE, g64_media
 from nybulah.simhost import SimCBM, SimMonitor
 
 HW = pathlib.Path(__file__).parent / "data" / "hw"
@@ -33,7 +34,7 @@ def patch(monkeypatch, model, mon):
 
 
 def test_1571_ram_captures_match_the_stream(monkeypatch, capsys, g64, tmp_path):
-    cbm, mech, nib = rig(Media.from_g64(g64), halftrack=36, timeout_us=RAM_PASS_US)
+    cbm, drive, nib = rig(g64_media(g64), halftrack=36, timeout_us=RAM_PASS_US)
     patch(monkeypatch, "1571", nib.mon)
     argv = ["ramcheck", "--dev", "9", "--halftracks", "36", "--repeats", "1"]
     out = cli.main(argv + ["--settle-ms", "1", "--save", str(tmp_path)], cbm)
@@ -46,15 +47,15 @@ def test_1571_ram_captures_match_the_stream(monkeypatch, capsys, g64, tmp_path):
     assert vs["reference"] == "stream-h36.npz" and vs["sectors"] == 19
     assert vs["differ"] == vs["extra_syncs"] == vs["missing_syncs"] == 0
     assert Capture.load(tmp_path / "ram-h36-0.npz").tb is not None
-    assert mech.halftrack == 36 and mech.bumps == mech.inner_stops == 0
+    assert drive.halftrack == 36 and drive.bumps == drive.inner_stops == 0
     with pytest.raises(ValueError, match="34 outward steps"):
         cli.main(argv + ["--max-steps", "33"], cbm)
 
 
 def test_1541_ram_captures_against_a_reference(monkeypatch):
     image = D64(np.zeros((683, 256), np.uint8))
-    drive = disk_drive("1541", Media.from_g64(d64_to_g64(image, progress=False)), 10)
-    drive.write(0x22, 18)
+    drive = make("1541", g64_media(d64_to_g64(image, progress=False)), unit=10)
+    drive.poke(0x22, 18)
     patch(monkeypatch, "1541", SimMonitor(drive))
     ref = HW / "read-s0-t18-0.npz"
     argv = ["ramcheck", "--dev", "10", "--transport", "s1", "--halftracks", "36"]
@@ -114,36 +115,34 @@ def test_1571_ram_captures_add_no_syncs_to_the_stream(halftrack, repeat):
 
 
 def test_1571_locate_places_the_head_from_headers_after_a_reset(make_rig, g64):
-    drive, nib = make_rig("1571", Media.from_g64(g64), halftrack=40)
-    drive.write(0x22, 0)
+    drive, nib = make_rig("1571", g64_media(g64), halftrack=40)
+    drive.poke(0x22, 0)
     with pytest.raises(ValueError, match="38 outward steps"):
         ramcheck.locate(nib, 37)
-    assert ramcheck.locate(nib, 38) == HOME_HALFTRACK == drive.mech.halftrack
-    assert drive.mech.bumps == drive.mech.inner_stops == 0
+    assert ramcheck.locate(nib, 38) == HOME_HALFTRACK == drive.halftrack
+    assert drive.bumps == drive.inner_stops == 0
 
 
 def test_1571_locate_searches_out_to_the_sensor(make_rig):
-    drive, nib = make_rig(
-        "1571", halftrack=SENSOR_EDGES[1] + 4, sensor_edge=SENSOR_EDGES[1]
-    )
-    drive.write(0x22, 0)
+    drive, nib = make_rig("1571", halftrack=SENSOR_EDGE + 4)
+    drive.poke(0x22, 0)
     with pytest.raises(TrackError, match="nothing places"):
         ramcheck.locate(nib, 40)
-    assert ramcheck.locate(nib, 40, 6) == HOME_HALFTRACK == drive.mech.halftrack
-    assert drive.mech.bumps == drive.mech.inner_stops == 0
+    assert ramcheck.locate(nib, 40, 6) == HOME_HALFTRACK == drive.halftrack
+    assert drive.bumps == drive.inner_stops == 0
 
 
 def test_1571_search_steps_count_towards_max_steps(make_rig, g64):
     """A search found headers 4 steps out on halftrack 70: homing from there is 68
     more outward steps, refused over max_steps with the head left where it searched."""
-    drive, nib = make_rig("1571", Media.from_g64(g64), halftrack=74)
-    drive.write(0x22, 0)
+    drive, nib = make_rig("1571", g64_media(g64), halftrack=74)
+    drive.poke(0x22, 0)
     with pytest.raises(ValueError, match="search of 8 steps is over 7"):
         ramcheck.locate(nib, 7, 8)
-    assert drive.mech.halftrack == 74
+    assert drive.halftrack == 74
     with pytest.raises(ValueError, match="72 outward steps, over 71"):
         ramcheck.locate(nib, 71, 8)
-    assert drive.mech.halftrack == 70 and nib.halftrack is None
-    drive.write(0x22, 0)
-    assert ramcheck.locate(nib, 68, 8) == HOME_HALFTRACK == drive.mech.halftrack
-    assert drive.mech.bumps == drive.mech.inner_stops == 0
+    assert drive.halftrack == 70 and nib.halftrack is None
+    drive.poke(0x22, 0)
+    assert ramcheck.locate(nib, 68, 8) == HOME_HALFTRACK == drive.halftrack
+    assert drive.bumps == drive.inner_stops == 0
