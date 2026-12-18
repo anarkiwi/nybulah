@@ -71,10 +71,12 @@ def dos_call(drive, addr):
 
 
 def reset(drive):
-    """A RESET pulse DOS has come back from: the chips reset, the drive idle in DOS."""
+    """A RESET pulse DOS has come back from: the chips reset, the drive idle in DOS
+    once the lines its reset pulled low have risen."""
     drive.reset()
     drive.halted = True
     dos_state(drive, drive.unit)
+    drive.run(int(drive.rise_us * drive.hz / 1e6) + 1)
 
 
 def make(  # pylint: disable=too-many-arguments
@@ -178,9 +180,14 @@ class Bus:
 
     @host_lines.setter
     def host_lines(self, value):
+        self.set_host(value)
+
+    def set_host(self, value, at_us=None):
+        """Hold the host's lines ``value`` (IEC bits) now or from ``at_us``."""
         released = self._host & ~value
         self._host = value
-        self._apply()
+        if self.wires is not None:
+            self.wires.set_lines(at_us=at_us, **names(value | self.peer_lines()))
         if released & IEC_SRQ:
             for p in self.peers:
                 p.srq_rise()

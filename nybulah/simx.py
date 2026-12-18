@@ -15,8 +15,8 @@ from functools import cached_property
 
 import numpy as np
 
-from .opencbm import IEC_CLOCK, IEC_DATA, IEC_SRQ, OpenCBMError
-from .sim import PA_2MHZ, VIA1, Bus, HostGone, IdleDOSDrive, bits, names
+from .opencbm import IEC_CLOCK, IEC_DATA, OpenCBMError
+from .sim import PA_2MHZ, VIA1, Bus, HostGone, IdleDOSDrive, bits
 from .sim import make as make_drive
 from .simhost import SimCBM
 
@@ -287,13 +287,7 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
 
     def drive_host(self, value, t):
         """Hold the adapter's lines ``value`` (IEC bits) from t."""
-        bus = self.bus
-        released = bus.host_lines & ~value
-        bus._host = value  # pylint: disable=protected-access
-        bus.wires.set_lines(at_us=t, **names(value | bus.peer_lines()))
-        if released & IEC_SRQ:
-            for p in bus.peers:
-                p.srq_rise()
+        self.bus.set_host(value, at_us=t)
         self._events = [e for e in self._events if e > t - HOST_KEEP_US]
         for e in (t, t + self.drive.rise_us):
             bisect.insort(self._events, e)
@@ -572,7 +566,7 @@ def native(model="1541", dev=8, cyc=1.0, **kw):
 
 
 def adapter(protocol, model="1541", device=8, **drive_kw):
-    """SimX (timed, rise 0.5 us) for s3, else SimCBM, around a new native drive."""
+    """SimX (timed, with line rise) for s3, else SimCBM, around a new native drive."""
     if protocol != "s3":
         return SimCBM(native(model, device, **drive_kw), dev=device)
     drive_kw.setdefault("rise_us", 0.5)
