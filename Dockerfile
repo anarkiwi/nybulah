@@ -107,8 +107,7 @@ ENV NYBULAH_DRIVECODE=/opt/nybulah/drivecode
 COPY . .
 COPY --from=drivecode /out/ nybulah/drivecode/
 RUN pip install --no-cache-dir --no-deps -e .
-RUN python -c "from nybulah import simfast; simfast.warm()" \
-    && chmod -R a+rwX "$NUMBA_CACHE_DIR"
+RUN mkdir -p "$NUMBA_CACHE_DIR" && chmod -R a+rwX "$NUMBA_CACHE_DIR"
 
 FROM test AS test-vice
 COPY --from=vice /opt/vice/ /opt/vice/
