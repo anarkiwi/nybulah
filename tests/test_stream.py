@@ -25,11 +25,11 @@ from nybulah.sim import CIA_1581 as CIA
 from nybulah.simdisk import g64_media, log_bytes, media, sync_track
 from nybulah.simsrq import SR_PERIOD, UsbIn
 from nybulah.simx import XError
+from nybulah.stream import INDEX_SLACK
 
 ZONE_TRACKS = {3: 17, 2: 18, 1: 25, 0: 31}
 FASTEST = 310.0
 CLOCK_CODE = 9
-INDEX_SLACK = 4  # bytes an INDEX may wait for a metadata slot
 ST_SLOW = 0x10
 WD, WD_END = 0x2000, 0x4000
 

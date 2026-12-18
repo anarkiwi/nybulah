@@ -6,7 +6,6 @@ in cycles after the last SDR write, reported or missed; then the reported share 
 """
 
 import argparse
-import bisect
 import pathlib
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -21,16 +20,13 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 # pylint: disable=wrong-import-position,wrong-import-order,import-error
-from stream_margin import labels  # noqa: E402
-from test_stream import rig, sdr_writes  # noqa: E402
+from stream_margin import STREAM_MHZ, labels, port_reads, site_of  # noqa: E402
+from stream_margin import stream_writes, traced  # noqa: E402
+from test_stream import rig  # noqa: E402
 
 from nybulah.analysis import pattern as pt  # noqa: E402
 from nybulah.pattern import _load_truth  # noqa: E402  pylint: disable=protected-access
-from nybulah.sim import PA_2MHZ, VIA1, VIA2  # noqa: E402
 from nybulah.simdisk import log_bytes, media, sync_track  # noqa: E402
-
-STREAM_MHZ = 2
-VIA_SPAN = 0x400
 
 
 def pattern_track(halftrack, cells, truth_path=None):
@@ -39,38 +35,18 @@ def pattern_track(halftrack, cells, truth_path=None):
     return np.concatenate((truth.bits, pt.gap_bits(cells - len(truth.bits))))
 
 
-def via_accesses(acc, base, regs, write):
-    """A trace's accesses of a VIA's registers ``regs`` (writes or reads)."""
-    addr = acc["addr"].astype(np.int64)
-    hit = (addr & ~(VIA_SPAN - 1) == base) & np.isin(addr & 0xF, regs)
-    return acc[hit & (acc["write"] == write) & (acc["dummy"] == 0)]
-
-
-def cycle_times(acc, start, cycles):
-    """Media microseconds of drive ``cycles`` from ``start``, ``(cycle, us, hz)`` at
-    the trace's start, the clock following the traced VIA1 PA5 writes."""
-    switch = via_accesses(acc, VIA1, (1, 15), 1)
-    edges = np.r_[start[0], switch["cycle"].astype(np.int64) + 1]
-    mhz = np.r_[start[2] / 1e6, np.where(switch["value"] & PA_2MHZ, 2.0, 1.0)]
-    at = np.r_[start[1], start[1] + np.cumsum(np.diff(edges) / mhz[:-1])]
-    k = np.searchsorted(edges, cycles, "right") - 1
-    return at[k] + (np.asarray(cycles) - edges[k]) / mhz[k]
-
-
 def streamed(halftrack, track, rpm, revolutions):
-    """(capture, mechanism log, SDR write times, SYNC reads (time, pc)) of one stream."""
+    """(capture, mechanism log, SDR write times, SYNC reads (time, pc)) of one
+    stream, times in media microseconds."""
     _, drive, nib = rig(media({halftrack: track}, rpm=rpm), halftrack=halftrack)
     nib.seek(halftrack)
-    drive.take_trace()
-    start = drive.cycles, drive.now_us, drive.hz
-    cap = nib.stream(halftrack, revolutions=revolutions)
+    cap, tr, start = traced(
+        drive, lambda: nib.stream(halftrack, revolutions=revolutions)
+    )
     assert cap.stream_status == {"adapter": "done", "drive": "done"}, cap.stream_status
-    tr = drive.take_trace()
-    acc, inst = tr["access"], tr["inst"]
-    sync = via_accesses(acc, VIA2, (0,), 0)["cycle"].astype(np.int64)
-    pcs = inst["pc"][np.searchsorted(inst["cycle"], sync, "right") - 1]
-    reads = list(zip(cycle_times(acc, start, sync), pcs.tolist()))
-    return cap, tr["mech"], cycle_times(acc, start, sdr_writes(tr)), reads
+    wtimes = stream_writes(tr, start)[0] / STREAM_MHZ
+    at, pc, _ = port_reads(tr, start, (0,))
+    return cap, tr["mech"], wtimes, list(zip((at / STREAM_MHZ).tolist(), pc.tolist()))
 
 
 def coverage(halftrack, track, rpm, revolutions=2):
@@ -102,7 +78,7 @@ def coverage(halftrack, track, rpm, revolutions=2):
                 STREAM_MHZ * (end - w),
                 pos in reported,
                 STREAM_MHZ * (rtimes[i + 1] - rtimes[i]),
-                names[max(bisect.bisect_right(addrs, reads[i][1]) - 1, 0)],
+                site_of(addrs, names, reads[i][1]),
             )
         )
     return rows

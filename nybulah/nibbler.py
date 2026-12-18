@@ -186,7 +186,8 @@ class Capture:  # pylint: disable=too-many-instance-attributes
         idx, rev = self.parsed.index, self.revolution_bytes()
         anchored = len(idx) > 0 and len(rec.index) > 0
         base = int(idx[0] - rec.index[0]) if anchored else 0
-        return base, count, (est, lo, hi), cell, anchored, rev
+        late = int(rec.index_late()[0]) if anchored else 0
+        return base, count, (est, lo, hi), cell, anchored, rev, late
 
     @property
     def stream_status(self):

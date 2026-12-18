@@ -32,6 +32,7 @@ NW_POLL = 15  # SYNC read period in nw
 NW_SYNC = 33  # write of a byte from nw -> nw's first SYNC read after it
 NW_WRITE = (12, 21)  # byte ready -> its write from nw
 QUANT = 3  # T2 bits dropped by the timestamps
+INDEX_SLACK = 4  # bytes an INDEX may wait for a metadata slot after its edge
 CPU_HZ = 2_000_000
 
 

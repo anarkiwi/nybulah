@@ -711,8 +711,11 @@ record's count store on, and nothing between two samples touches V (no
 `adc`, `sbc`, `bit` or `plp`), so the counts are exact at a byte period of
 50 cycles or more; a sync seen at the byte path's first reads can leave a
 wrap of the count's low byte uncounted, which the host restores from the
-stamps (`tss._unwrapped`). The index is polled every eighth byte, so an
-index record is up to 8 bytes late.
+stamps (`tss._unwrapped`). The index is polled every eighth byte counted
+from the previous record, so an index record is up to 8 bytes late plus the
+bytes counted after its poll, and the first poll after a sync record reaches
+back to the last poll the sync's span completed: an edge just before a sync
+is recorded 8 bytes after the sync's record (`Records.index_late`).
 
 Host decoding (`nybulah/tss.py`): the cell comes from the pass itself,
 the nominal cell scaled by the index period the index records' stamps give
@@ -726,8 +729,10 @@ to its upper bound, and a sync already low at the pass's first read is
 unbounded. `tss.place` lands the syncs on a stream's bytes like TS syncs
 (`passes._events_offsets`, anchored at the first index records of both),
 with a placement falling by at most 8 bytes between syncs since the counts
-are exact; a sync within the index poll's jitter of the stream's ends has
-no position and is left out as unmatched (`tss.at_edge`).
+are exact; a sync that may land on the stream's ends, from the stream's
+INDEX slack before its nominal position to the anchoring index record's
+lateness after it, has no position and is left out as unmatched
+(`tss.at_edge`).
 
 `tests/test_tss.py` senses DOS tracks at every zone at 300 and 310 rpm and
 random tracks of 10 to 40 ones at zone 3 on the timed 1571: every pulse of

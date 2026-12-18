@@ -56,6 +56,17 @@ def pair(records, log):
     raise AssertionError("sensed syncs do not align with the logged syncs")
 
 
+def index_bounded(records, log, rpm):
+    """Each index record follows a true index edge by at most its lateness."""
+    _, offset = pair(records, log)
+    _, times = log_bytes(log)
+    per = 60e6 / rpm
+    turns = np.arange(np.ceil(times[0] / per), times[-1] // per + 1)
+    edge = np.searchsorted(times, turns * per) - offset
+    for at, late in zip(records.index, records.index_late()):
+        assert ((edge >= at - late) & (edge <= at)).any(), (at, late, edge)
+
+
 def check(records, log, cell):
     """Every logged sync of two cells or more inside the pass is sensed, every
     sensed width bounds the true one, stamps follow the log; returns the
@@ -89,6 +100,7 @@ def test_senses_every_dos_sync_and_the_index(g64, zone, rpm):
     assert sensed.status == 0 and len(rec.index) == 2
     assert (rec.kind[rec.is_sync] == tss.K_LONG).all()
     check(rec, tr["mech"], cell_cycles(disk, 2 * track, rpm))
+    index_bounded(rec, tr["mech"], rpm)
     before, start, _, _ = logged(tr["mech"])
     later = int(np.argmin(np.abs(start - start[0] - 60e6 / rpm)))
     turn = int(np.diff(rec.index)[0])
@@ -109,6 +121,7 @@ def test_short_syncs_at_the_fastest_zone(seed, written):
     rec = sensed.records
     assert sensed.status == 0
     assert check(rec, tr["mech"], cell_cycles(disk, 2, FASTEST)) >= 0.3
+    index_bounded(rec, tr["mech"], FASTEST)
     kinds = np.bincount(rec.kind, minlength=7)
     assert kinds[1] > 0 and kinds[tss.K_LONG] > 0
 
@@ -244,6 +257,21 @@ def test_records_parse_stamps_and_counts():
     )
     r = tss.Records.parse(rec)
     assert r.revolution_cycles() == turn and abs(r.cell(6.5) - 6.5 * 300 / 310) < 1e-4
+
+
+def test_index_late_reaches_back_past_a_sync_record():
+    kind = np.array([5, 6, 2, 6, 2, 6, 6])
+    count = np.array([5467, 10, 30, 40, 17, 8, 9])
+    zero = np.zeros(len(kind), np.int64)
+    late = tss.Records(kind, zero, zero, count).index_late()
+    assert late.tolist() == [13, 8, 17, 9]
+
+
+def test_at_edge_takes_the_index_lateness_and_whole_turns():
+    nominal = [95, 50, 155, 2, -58, 40]
+    hit = tss.at_edge(nominal, 100, 60, late=13)
+    assert hit.tolist() == [True, False, True, True, True, False]
+    assert tss.at_edge([91, 104, 105], 100, late=8).tolist() == [False, True, False]
 
 
 def test_syncprobe_streams_then_senses(monkeypatch, capsys, g64, tmp_path):
