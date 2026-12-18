@@ -6,7 +6,7 @@ initialisation leaves them, so drive code starts as it would after an M-E.
 """
 
 import numpy as np
-from vagrant_moses.drive import RETURN_TRAP, Disk, Drive, Drives, MfmDisk
+from vagrant_moses.drive import RETURN_TRAP, Disk, Drive, Drives, MfmDisk, line_mask
 
 from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA, IEC_SRQ, OpenCBMError, flags
 
@@ -14,6 +14,7 @@ MODELS = ("1541", "1571", "1581")
 ROM_SIZE = {"1541": 0x4000, "1571": 0x8000, "1581": 0x8000}
 EXPANSION = {"1541": ((0x8000, 0xA000),), "1571": ((0x6000, 0x8000),), "1581": ()}
 NAMES = ((IEC_ATN, "atn"), (IEC_CLOCK, "clk"), (IEC_DATA, "data"), (IEC_SRQ, "srq"))
+IEC_ALL = IEC_ATN | IEC_CLOCK | IEC_DATA | IEC_SRQ
 # DOS's LSNADR and TLKADR, compared with each ATN command byte (1541/1571 $E8A9)
 LSNADR, TLKADR, LISTEN, TALK = 0x77, 0x78, 0x20, 0x40
 DOS_TRACK = 0x22
@@ -102,12 +103,29 @@ def make(  # pylint: disable=too-many-arguments
 
 def bits(named):
     """IEC bits (opencbm) of the lines a ``{name: high}`` view shows low."""
-    return sum(bit for bit, name in NAMES if not named[name])
+    return (
+        (0 if named["atn"] else IEC_ATN)
+        | (0 if named["clk"] else IEC_CLOCK)
+        | (0 if named["data"] else IEC_DATA)
+        | (0 if named["srq"] else IEC_SRQ)
+    )
 
 
 def names(value):
     """``{name: held low}`` of IEC bits."""
     return flags(value, NAMES)
+
+
+CHANGES = tuple(
+    tuple(
+        {name: bool(v & bit) for bit, name in NAMES if changed & bit}
+        for v in range(IEC_ALL + 1)
+    )
+    for changed in range(IEC_ALL + 1)
+)
+WATCH_MASKS = tuple(
+    line_mask(tuple(name for bit, name in NAMES if v & bit)) for v in range(IEC_ALL + 1)
+)
 
 
 class IdleDOSDrive:
@@ -158,7 +176,8 @@ class Bus:
     def __init__(self, drives=()):
         self.drives, self.peers = [], []
         self.wires = None
-        self._host = 0
+        self._host = self._wired = 0
+        self._pending = None
         for d in drives:
             self.attach(d)
 
@@ -183,11 +202,20 @@ class Bus:
         self.set_host(value)
 
     def set_host(self, value, at_us=None):
-        """Hold the host's lines ``value`` (IEC bits) now or from ``at_us``."""
+        """Hold the host's lines ``value`` (IEC bits) now or from ``at_us``; a change
+        now sets only the lines it changes once no timed change is pending."""
         released = self._host & ~value
         self._host = value
         if self.wires is not None:
-            self.wires.set_lines(at_us=at_us, **names(value | self.peer_lines()))
+            wired = (value | self.peer_lines() if self.peers else value) & IEC_ALL
+            changed = IEC_ALL
+            if at_us is not None:
+                self._pending = max(at_us, self._pending or at_us)
+            elif self._pending is None or self._pending < self.wires.now_us:
+                changed, self._pending = wired ^ self._wired, None
+            self._wired = wired
+            if changed:
+                self.wires.set_lines(at_us, **CHANGES[changed][wired])
         if released & IEC_SRQ:
             for p in self.peers:
                 p.srq_rise()
@@ -201,7 +229,8 @@ class Bus:
 
     def _apply(self):
         if self.wires is not None:
-            self.wires.set_lines(**names(self._host | self.peer_lines()))
+            self._wired = (self._host | self.peer_lines()) & IEC_ALL
+            self.wires.set_lines(**CHANGES[IEC_ALL][self._wired])
 
     def lines(self):
         """Wired-OR state (IEC bits asserted)."""
@@ -221,13 +250,25 @@ class Bus:
         ``limit`` cycles pass: (reason, cycles run)."""
         c0 = end = self.drives[0].cycles
         end += int(limit)
-        mask = tuple(name for bit, name in NAMES if watch & bit)
-        why, cycle = "changed", c0
-        while why == "changed" and cycle < end:
-            why, cycle, _ = self.wires.run_until(mask, end - self.drives[0].cycles)
-            if why == "changed" and mask:
-                break
+        mask = WATCH_MASKS[watch & IEC_ALL]
+        why, cycle, _ = self.wires.run_until(mask, end - c0)
+        while not mask and why == "changed" and cycle < end:
+            why, cycle, _ = self.wires.run_until(mask, end - cycle)
         return why, cycle - c0
+
+    def run_to(self, line, state, limit):
+        """Run the drives until ``line`` (an IEC bit) reads ``state`` (asserted),
+        stopping only on its edges, its rise, a call's return or ``limit`` cycles:
+        (whether it reads state, cycles run)."""
+        c0 = end = self.drives[0].cycles
+        end += int(limit)
+        wires, mask, rise = self.wires, WATCH_MASKS[line & IEC_ALL], self.wires.rise_us
+        low, why, cycle = bits(wires.lines), "changed", c0
+        while bool(low & line) != state and why in ("changed", "until") and cycle < end:
+            until = wires.now_us + rise if rise and why == "changed" else None
+            why, cycle, named = wires.run_until(mask, end - cycle, until)
+            low = bits(named)
+        return bool(low & line) == state, cycle - c0
 
 
 def returned(drive):

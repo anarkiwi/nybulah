@@ -78,8 +78,6 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
 
     def _step(self, budget=0):
         """Cycles to the next possible bus change (running at most budget + 1)."""
-        if all(d.halted for d in self.drives.values()):
-            raise SimTimeout("drive halted while host was waiting")
         _, n = self.bus.run_until(budget + 1)
         if not n:
             raise SimTimeout("drive halted while host was waiting")
@@ -183,21 +181,32 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
 
     def iec_set(self, lines):
         """Assert host lines."""
-        self._edge()
-        self.bus.host_lines |= lines
+        if self._cut:
+            self._edge()
+        self.bus.set_host(self.bus.host_lines | lines)
 
     def iec_release(self, lines):
         """Release host lines; a released SRQ clocks DATA into listening serial ports."""
-        self._edge()
-        self.bus.host_lines &= ~lines
+        if self._cut:
+            self._edge()
+        self.bus.set_host(self.bus.host_lines & ~lines)
 
     def iec_wait(self, line, state):
         """Run the drive until line is asserted (state=1) or released (state=0)."""
-        self._run_until(lambda: self._asserted(line) == bool(state))
+        self._wait(line, bool(state))
         return self.iec_poll()
 
     def _wait(self, line, state):
-        self._run_until(lambda: self._asserted(line) == state)
+        t = 0
+        while True:
+            seen, n = self.bus.run_to(line, state, self.budget - t + 1)
+            if seen:
+                return
+            if not n:
+                raise SimTimeout("drive halted while host was waiting")
+            t += n
+            if t > self.budget:
+                raise SimTimeout("cycle budget exceeded")
 
     def _put(self, line, state):
         (self.iec_set if state else self.iec_release)(line)

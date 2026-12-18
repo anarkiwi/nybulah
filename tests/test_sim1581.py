@@ -3,7 +3,7 @@
 from jennings.assembler import Assembler
 from jennings.devices.mpu6502 import MPU
 
-from nybulah.opencbm import IEC_SRQ
+from nybulah.opencbm import IEC_CLOCK, IEC_DATA, IEC_SRQ
 from nybulah.sim import Bus, IdleFastDrive, dos_call, make
 from nybulah.simhost import SimCBM
 
@@ -40,6 +40,39 @@ def test_simcbm_identifies_a_1581_and_peers_track_the_fast_host_flag():
         cbm.iec_release(IEC_SRQ)
     cbm.download(9, 0x500, 1)
     assert not peer.fast_host
+
+
+def test_bus_runs_to_a_line_state_on_its_edges_and_rise():
+    """run_to stops once a line reads the state: at the drive's edge or when the
+    host's release has risen; a halted drive runs nothing, a quiet line runs out."""
+    drive = make("1581", unit=9, rise_us=1.0)
+    bus = Bus([drive])
+    drive.write(
+        0x300,
+        assemble(
+            0x300,
+            "ldx #$40",
+            "w:",
+            "dex",
+            "bne w",
+            "lda #$18",
+            "sta $4001",
+            "l:",
+            "jmp l",
+        ),
+    )
+    drive.run(8)
+    bus.set_host(IEC_DATA)
+    assert bus.run_to(IEC_CLOCK, True, 100) == (False, 0)
+    dos_call(drive, 0x300)
+    bus.set_host(0)
+    assert bus.lines() & IEC_DATA
+    seen, n = bus.run_to(IEC_DATA, False, 1000)
+    assert seen and 0 < n < 16 and not bus.lines() & IEC_DATA
+    seen, n = bus.run_to(IEC_CLOCK, True, 10_000)
+    assert seen and 0x40 * 5 < n < 0x40 * 5 + 32 and bus.lines() & IEC_CLOCK
+    seen, n = bus.run_to(IEC_DATA, True, 500)
+    assert not seen and 500 <= n < 510
 
 
 RECEIVE = assemble(
