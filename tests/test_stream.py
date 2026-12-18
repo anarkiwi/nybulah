@@ -30,7 +30,7 @@ ZONE_TRACKS = {3: 17, 2: 18, 1: 25, 0: 31}
 FASTEST = 310.0
 CLOCK_CODE = 9
 ST_SLOW = 0x10
-WD, WD_END = 0x2000, 0x4000
+WD = 0x2000
 
 
 def rig(  # pylint: disable=too-many-arguments
@@ -64,27 +64,6 @@ def sdr_writes(tr):
     acc = acc[acc["write"].astype(bool) & ~acc["dummy"].astype(bool)]
     sdr = (acc["addr"] & 0xFFF0 == CIA) & (acc["addr"] & 0xF == 12)
     return acc["cycle"][sdr].astype(np.int64)
-
-
-def wd_accesses(tr):
-    """A trace's accesses to the WD1770."""
-    acc = tr["access"]
-    return acc[
-        (acc["addr"] >= WD) & (acc["addr"] < WD_END) & ~acc["dummy"].astype(bool)
-    ]
-
-
-def wd_violations(tr):
-    """WD accesses by an instruction at an address that is a multiple of 4."""
-    acc, inst = wd_accesses(tr), tr["inst"]
-    at = np.searchsorted(inst["cycle"], acc["cycle"], "right") - 1
-    return int((inst["pc"][at] & 3 == 0).sum())
-
-
-def wd_command(tr):
-    """The last command written to the WD1770 in a trace."""
-    acc = wd_accesses(tr)
-    return int(acc["value"][acc["write"].astype(bool) & (acc["addr"] & 3 == 0)][-1])
 
 
 def check_stream(log, cap):
@@ -127,7 +106,7 @@ def test_streams_every_byte_and_sync(g64, zone, rpm):
     assert cap.status == 0 and len(cap.index) == 2
     check_stream(tr["mech"], cap)
     assert np.diff(sdr_writes(tr)).min() >= SR_PERIOD
-    assert drive.bumps == drive.inner_stops == wd_violations(tr) == 0
+    assert drive.bumps == drive.inner_stops == drive.wd.violations == 0
     wd_status, level = index_sense(cap)
     assert wd_status & 1 == 0 and level in (0, 1)
     dec = decode_track(cap.bits(), track)
@@ -263,16 +242,14 @@ def test_index_after_a_stray_wd_command(g64, stray):
     """A WD1770 left running a type II/III command shows no index; prep's force
     interrupt and Seek bring type I status back for the stream and the index start."""
     _, drive, nib = rig(g64_media(g64), timeout_us=RAM_PASS_US)
-    drive.take_trace()
     drive.poke(WD, stray)
     cap = nib.stream(36)
     assert cap.stream_status == {"adapter": "done", "drive": "done"}
     assert len(cap.index) == 2 and index_sense(cap)[0] & 3 == 0
     drive.poke(WD, stray)
     ram = nib.capture(36, start="index", timing="none")
-    tr = drive.take_trace()
     assert ram.status == 0 and index_sense(ram) == (0, None)
-    assert wd_violations(tr) == 0 and wd_command(tr) == 0x18
+    assert drive.wd.violations == 0 and drive.wd.command == 0x18
 
 
 def test_killer_track_ends_at_the_index():
@@ -308,11 +285,6 @@ def test_silent_drive_times_out_and_atn_ends_it(g64):
     assert reply[0] == fmt.M_END_ATN
 
 
-@pytest.mark.xfail(
-    reason="vagrant-moses: a GCR Disk without the 1571's index pulse",
-    raises=TypeError,
-    strict=True,
-)
 def test_no_index_ends_the_stream(g64):
     cbm, _, nib = rig(g64_media(g64, index_fraction=0.0))
     nib.seek(36)

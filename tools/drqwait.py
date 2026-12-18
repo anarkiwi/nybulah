@@ -12,13 +12,13 @@ import numpy as np
 from tqdm import tqdm
 from vagrant_moses.drive import MfmDisk
 from vagrant_moses.images import mfm
+from vagrant_moses.wd1772 import DRQ_WINDOW
 
 from nybulah import r1581, simsrq, simx
 from nybulah.link import WATCHDOG_IDLE_S
 from nybulah.monitor import Monitor
 
 DEV = 9
-DRQ_WINDOW = 41  # the native WD1772's lost-data window in drive cycles
 D81_BYTES = 80 * 2 * mfm.SECTORS * mfm.SECTOR_BYTES
 UNWINDOWED = {"drq_window": 0}
 

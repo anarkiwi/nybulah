@@ -13,7 +13,7 @@ from nybulah.nibbler import CODE_BASE, Capture, TrackError
 from nybulah.simdisk import g64_media, log_bytes, media, sync_track, true_syncs
 
 # pylint: disable-next=wrong-import-order
-from test_stream import FASTEST, ZONE_TRACKS, probe_rig, rig, wd_violations
+from test_stream import FASTEST, ZONE_TRACKS, probe_rig, rig
 
 TIMEOUT_US = 3_000_000  # the sim adapter's reply wait, over a two-revolution pass
 MHZ = 2  # drive cycles per mechanism microsecond
@@ -95,7 +95,7 @@ def check(records, log, cell):
 def test_senses_every_dos_sync_and_the_index(g64, zone, rpm):
     track = ZONE_TRACKS[zone]
     disk = g64_media(g64, rpm=rpm)
-    tr, _, sensed = sense(disk, 2 * track)
+    tr, nib, sensed = sense(disk, 2 * track)
     rec = sensed.records
     assert sensed.status == 0 and len(rec.index) == 2
     assert (rec.kind[rec.is_sync] == tss.K_LONG).all()
@@ -105,7 +105,7 @@ def test_senses_every_dos_sync_and_the_index(g64, zone, rpm):
     later = int(np.argmin(np.abs(start - start[0] - 60e6 / rpm)))
     turn = int(np.diff(rec.index)[0])
     assert abs(turn - (before[later] - before[0])) <= 2 * tss.INDEX_POLL_BYTES
-    assert wd_violations(tr) == 0
+    assert nib.mon.cbm.drive.wd.violations == 0
 
 
 @pytest.mark.parametrize("written", [FASTEST, 300.0])

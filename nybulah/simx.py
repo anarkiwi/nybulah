@@ -581,11 +581,12 @@ def adapter(protocol, model="1541", device=8, **drive_kw):
 
 def timed(model, cyc, rise, dev, kw):
     """(drive, bus): a timed native drive alone on a new bus, taking read_jitter
-    (us), disk, halftrack, expansion and wd out of kw; the jitter seeded by kw's seed.
-    """
+    (us), disk, halftrack, expansion, wd and delay (the CIA's serial start delay in
+    cycles) out of kw; the jitter seeded by kw's seed."""
     drive_kw = {k: kw.pop(k) for k in DRIVE_KW if k in kw}
     jitter = drive_kw.pop("read_jitter", 0.0)
-    drive = native(model, dev, cyc, rise_us=rise, **drive_kw)
+    delay = kw.pop("delay", 0)
+    drive = native(model, dev, cyc, rise_us=rise, cia_delay=delay, **drive_kw)
     drive.set_jitter(jitter, kw.get("seed", 0))
     return drive, Bus([drive])
 

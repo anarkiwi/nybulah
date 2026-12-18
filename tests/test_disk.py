@@ -76,15 +76,11 @@ def test_write_verify_round_trip(make_rig, image):
 
 def spoil(drive, halftrack, cells):
     """Zero ``cells`` of the track the drive just wrote at ``halftrack``."""
-    held = drive.disk()
-    held.tracks[(0, halftrack)].cells[cells] = 0
-    drive.insert(held, changed=False)
+    track = drive.disk().tracks[(0, halftrack)]
+    track.cells[cells] = 0
+    drive.set_track((0, halftrack), track)
 
 
-@pytest.mark.xfail(
-    reason="vagrant-moses: replacing a GCR track mid-run (Drive.insert of a Disk)",
-    strict=True,
-)
 def test_verify_catches_corrupt_write(make_rig, image):
     drive, nib = make_rig("1541")
     jobs = few_jobs()[:2]

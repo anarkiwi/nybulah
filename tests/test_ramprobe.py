@@ -46,10 +46,6 @@ def test_stock_1541_has_no_expansion():
     assert out["ram"] == [] and ramprobe.expansion_base(out, 1) is None
 
 
-@pytest.mark.xfail(
-    reason="vagrant-moses: partially decoded expansion RAM (a span mirroring less RAM)",
-    strict=True,
-)
 def test_partially_decoded_expansion_aliases():
     out, blocks = probed(make(expansion=((0x8000, 0xA000, 0x800),)))
     assert out["ram"] == [[0x8000, 0x8800]]

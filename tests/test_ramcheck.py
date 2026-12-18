@@ -9,12 +9,13 @@ import numpy as np
 import pytest
 from simtool import sim_model_tool
 from test_stream import RAM_PASS_US, rig
+from vagrant_moses.drive import SENSOR_EDGES
 from vagrant_moses.images import D64, d64_to_g64
 
 from nybulah import cli, ramcheck
 from nybulah.nibbler import HOME_HALFTRACK, Capture, TrackError
 from nybulah.sim import make
-from nybulah.simdisk import SENSOR_EDGE, g64_media
+from nybulah.simdisk import g64_media
 from nybulah.simhost import SimCBM, SimMonitor
 
 HW = pathlib.Path(__file__).parent / "data" / "hw"
@@ -115,7 +116,9 @@ def test_1571_locate_places_the_head_from_headers_after_a_reset(make_rig, g64):
 
 
 def test_1571_locate_searches_out_to_the_sensor(make_rig):
-    drive, nib = make_rig("1571", halftrack=SENSOR_EDGE + 4)
+    drive, nib = make_rig(
+        "1571", halftrack=SENSOR_EDGES[1] + 4, sensor_edge=SENSOR_EDGES[1]
+    )
     drive.poke(0x22, 0)
     with pytest.raises(TrackError, match="nothing places"):
         ramcheck.locate(nib, 40)

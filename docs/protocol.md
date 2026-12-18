@@ -842,7 +842,7 @@ Cycle tables (t = 0 at an SDR write, from the code):
 Bounds (the shifter flags a byte within 39 cycles; the WD drops a read byte
 left in the data register for more than 41 to 56 cycles, well short of the 64-cycle
 byte time: `drive/rtpoll.s` on hardware loses nothing at waits up to 41 and bytes
-throughout at 56; `simwd` drops it after `DRQ_WINDOW` = 41):
+throughout at 56; the simulated WD1772 drops it after `vagrant_moses.wd1772.DRQ_WINDOW` = 41):
 
 | quantity | worst case | budget | margin |
 |---|---|---|---|

@@ -21,16 +21,6 @@ CRA_START, CRA_LOAD, ICR_SP = 0x01, 0x10, 0x08
 DOS_CIA = {"latch": 6, "cra": CRA_START, "mask": ICR_SP}
 CLOCKS = [False, True]
 SRQ_LOW = 0x08
-NEEDS_DELAY = pytest.mark.xfail(
-    reason="vagrant-moses: a 6526 SDR start delay (cycles before the first underflow)",
-    raises=TypeError,
-    strict=True,
-)
-
-
-def delayed(delay):
-    """make keywords for a 6526 start delay, none for 0."""
-    return {"delay": delay} if delay else {}
 
 
 def latch(d):
@@ -76,9 +66,9 @@ def f_of(fast):
 
 @pytest.mark.parametrize("fast", CLOCKS)
 @pytest.mark.parametrize("peers", [0, 2])
-@pytest.mark.parametrize("delay", [0, pytest.param(3, marks=NEEDS_DELAY)])
+@pytest.mark.parametrize("delay", [0, 3])
 def test_round_trip_with_idle_peers(fast, peers, delay):
-    cbm, mon = session(fast, peers, **delayed(delay))
+    cbm, mon = session(fast, peers, delay=delay)
     assert isinstance(mon.link, SrqLink)
     data = rand(0x1A5, peers + delay)
     mon.write(BASE + 0xF3, data)
@@ -169,34 +159,27 @@ def test_block_throughput(fast):
     assert t.period / 16 <= wr <= t.period / 16 * 1.1
 
 
-@pytest.mark.parametrize(
-    "delay",
-    [0]
-    + [pytest.param(d, marks=NEEDS_DELAY) for d in range(1, CIA_FLAG_MAX - SRQ_LAST)],
-)
+@pytest.mark.parametrize("delay", range(CIA_FLAG_MAX - SRQ_LAST))
 def test_send_period_covers_every_cia_delay_the_hardware_allows(delay):
     """Flags up to CIA_FLAG_MAX cycles after a write (start delay plus phase) leave
     the shifter idle at the next write, so bytes never run together."""
-    cbm, mon = session(True, **delayed(delay))
+    cbm, mon = session(True, delay=delay)
     data = rand(256, delay)
     cbm.drive.write(BASE, data)
     assert mon.read(BASE, 256) == data and mon.link.rejects == 0
 
 
-@NEEDS_DELAY
 def test_send_period_too_short_for_the_cia_is_caught():
     """A shifter still busy at the next write runs bytes together; the check fails."""
     with pytest.raises(ChecksumError):
         session(True, delay=SRQ_SEND - SRQ_LAST + 1)
 
 
-@pytest.mark.parametrize(
-    "delay", [0] + [pytest.param(d, marks=NEEDS_DELAY) for d in (3, 8)]
-)
+@pytest.mark.parametrize("delay", (0, 3, 8))
 def test_cia_probe_finds_the_flag(delay):
     """drive/ciaprobe.s: the flag shows one underflow after the start delay plus the
     eight bits, at either timer phase."""
-    cbm = simx.make("1571", rise=1.0, dev=9, **delayed(delay))
+    cbm = simx.make("1571", rise=1.0, dev=9, delay=delay)
     d = cbm.drive
     before = (d.peek(CIA + 14), latch(d))
     mon = Monitor(cbm, 9, "s3")

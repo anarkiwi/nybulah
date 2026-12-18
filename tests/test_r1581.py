@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from vagrant_moses.drive import MARK, MfmDisk
 from vagrant_moses.images import d81, mfm
+from vagrant_moses.wd1772 import CPU_HZ, DRQ_WINDOW, NEVER, STATUS_VALID, T0_NEVER
 
 from nybulah import cli, disk1581, monitor, r1581, simsrq, simx
 from nybulah import mfmstream as ms
@@ -30,13 +31,8 @@ from nybulah.simdisk import mfm_media, place_head
 
 DEV = 9
 BAM = 0x0A00  # equate.src bam1
-CPU_HZ = 2_000_000
-NEVER = 1 << 62
 WD_TR = 0x6001
 CIA_PAGE, CIA_PRB, CIA_SDR = 2, 1, 12
-WD_CONSTANTS = pytest.mark.xfail(
-    reason="vagrant-moses: the WD1772 timing constants in Python", strict=True
-)
 
 
 def sectors(cyl, side):
@@ -75,11 +71,6 @@ def cia_writes(drive, reg):
     return access["cycle"][hit].astype(np.int64), access["value"][hit]
 
 
-def timed_run(cbm):
-    """``run(cycles)`` passing a timed adapter's drive time on the host's clock."""
-    return lambda n: cbm.host_wait(n / cbm.drive.hz)
-
-
 def read_as(got, view, short):
     """got is a prefix of view less some short bytes."""
     k = 0
@@ -101,7 +92,7 @@ def ram_rig(media, cylinder=37, protocol="s1", **wd):
     cbm = simx.adapter(protocol, "1581", device=DEV, disk=media, wd=wd)
     cbm.budget = 20_000_000
     sim = cbm.drive
-    place_head(sim, cylinder, timed_run(cbm) if hasattr(cbm, "host_wait") else None)
+    place_head(sim, cylinder)
     mon = Monitor(cbm, DEV, protocol)
     mon.start()
     return sim, r1581.Mfm1581(mon, sleep=lambda s: None, spinup_s=0).open()
@@ -119,7 +110,7 @@ def stream_rig(media, cylinder=37, **kw):
     if wd:
         kw["wd"] = wd
     cbm = timed_1581(media, **kw)
-    place_head(cbm.drive, cylinder, timed_run(cbm))
+    place_head(cbm.drive, cylinder)
     mon = Monitor(cbm, DEV, "s4", clock=lambda: cbm.now * 1e-6)
     mon.start()
     drive = r1581.Mfm1581(mon, sleep=lambda s: None, spinup_s=0).open()
@@ -177,10 +168,7 @@ def test_sense_estimate_and_bounded_home(media):
     no_stops(sim)
 
 
-@WD_CONSTANTS
 def test_home_never_passes_the_estimate_without_tr00(media):
-    from vagrant_moses.drive import T0_NEVER  # pylint: disable=no-name-in-module
-
     sim, drive = ram_rig(media, cylinder=12, tr00=T0_NEVER)
     placed = sim.wd.pulses
     drive.motor(True)
@@ -204,10 +192,7 @@ def test_home_needs_tr00_again_after_settling(media, monkeypatch):
     no_stops(sim)
 
 
-@WD_CONSTANTS
 def test_tr00_is_read_once_an_idle_force_interrupt_clears_busy(media):
-    from vagrant_moses.drive import STATUS_VALID  # pylint: disable=no-name-in-module
-
     sim, drive = ram_rig(media, cylinder=39, force_busy=4 * STATUS_VALID)
     drive.motor(True)
     drive.home(39)
@@ -218,10 +203,7 @@ def test_tr00_is_read_once_an_idle_force_interrupt_clears_busy(media):
     no_stops(sim)
 
 
-@WD_CONSTANTS
 def test_sense_reads_tr00_at_rest_without_a_step_pulse(media):
-    from vagrant_moses.drive import STATUS_VALID  # pylint: disable=no-name-in-module
-
     sim, drive = ram_rig(media, cylinder=0, force_busy=4 * STATUS_VALID)
     drive.motor(True)
     assert drive.read_id()["c"] == 0
@@ -309,7 +291,6 @@ def test_write_sectors_load_every_byte_wt_lead_ahead(deleted):
     no_stops(sim)
 
 
-@WD_CONSTANTS
 def test_write_track_and_sectors_ram():
     sim, drive = ram_rig(mfm_media(4), cylinder=2)
     drive.motor(True)
@@ -328,14 +309,11 @@ def test_write_track_and_sectors_ram():
         got, status = drive.read_sector(3, r)
         assert np.array_equal(got, data[r - 1])
         assert bool(status & ST_DELETED) == (r == 6)
-    from vagrant_moses.drive import DRQ_WINDOW  # pylint: disable=no-name-in-module
-
     assert 0 < sim.wd.drq_wait <= DRQ_WINDOW
     drive.close()
     no_stops(sim)
 
 
-@WD_CONSTANTS
 def test_stream_read_track_revolutions(media):
     _, sim, drive = stream_rig(media, cylinder=20)
     drive.motor(True)
@@ -355,13 +333,10 @@ def test_stream_read_track_revolutions(media):
     assert (np.diff(writes) >= 40).all()
     span = cap.rev_end_us - cap.rev_start_us
     assert np.all(np.abs(span - mfm.TRACK_BYTES * BYTE_US) < 2 * BYTE_US)
-    from vagrant_moses.drive import DRQ_WINDOW  # pylint: disable=no-name-in-module
-
     assert 0 < sim.wd.drq_wait <= DRQ_WINDOW
     no_stops(sim)
 
 
-@WD_CONSTANTS
 def test_stream_sectors_and_ids(media):
     _, sim, drive = stream_rig(media, cylinder=40)
     drive.motor(True)
@@ -382,8 +357,6 @@ def test_stream_sectors_and_ids(media):
     ] == pytest.approx(1, abs=1e-3)
     angle = (ids.id_us - ids.index_us[0]) % drive.period_us / drive.period_us
     assert np.all(np.diff(angle[ids.ids[:, 2] > 1][:9]) > 0)
-    from vagrant_moses.drive import DRQ_WINDOW  # pylint: disable=no-name-in-module
-
     assert 0 < sim.wd.drq_wait <= DRQ_WINDOW
     no_stops(sim)
 
@@ -615,7 +588,7 @@ def cli_rig_fixture(monkeypatch):
 
     def make(media, cylinder):
         cbm = timed_1581(media)
-        place_head(cbm.drive, cylinder, timed_run(cbm))
+        place_head(cbm.drive, cylinder)
         return cbm, cbm.drive
 
     return make
@@ -694,12 +667,9 @@ def test_cli_streamprobe(cli_rig, media, tmp_path):
     no_stops(sim)
 
 
-@WD_CONSTANTS
 def test_cli_streamprobe_sequence_of_hw11(media, monkeypatch, tmp_path):
     """streamprobe --max-steps 0 --cylinder 39 --revolutions 2 from cylinder 0, the
     WD holding busy after an idle force interrupt as the 1581 does."""
-    from vagrant_moses.drive import STATUS_VALID  # pylint: disable=no-name-in-module
-
     monkeypatch.setattr(r1581.time, "sleep", lambda s: None)
     monkeypatch.setattr(r1581, "invalidate", lambda cbm, dev, sleep=None: True)
     cbm = timed_1581(media, wd={"force_busy": 4 * STATUS_VALID})

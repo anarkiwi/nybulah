@@ -2,16 +2,12 @@ import json
 
 import pytest
 from simtool import sim_tool
+from vagrant_moses.drive import SENSOR_EDGES, SENSOR_STUCK_OFF
 
 from nybulah import cli, homeprobe
 from nybulah.nibbler import HOME_HALFTRACK, SENSOR_WALK, TrackError
 from nybulah.sim import make
-from nybulah.simdisk import SENSOR_EDGE, SENSOR_EDGES, SENSOR_STUCK_OFF
 from nybulah.simhost import SimCBM, SimMonitor
-
-NO_EDGE = pytest.mark.xfail(
-    reason="vagrant-moses: the 1571 track-0 sensor_edge setting", strict=True
-)
 
 
 def probe_cli(monkeypatch, model="1571", dev=8, **kw):
@@ -30,14 +26,10 @@ def test_dry_run_never_steps(monkeypatch, capsys):
     assert drive.halftrack == 36 and "trace" not in out
 
 
-@pytest.mark.parametrize(
-    "edge",
-    [e if e == SENSOR_EDGE else pytest.param(e, marks=NO_EDGE) for e in SENSOR_EDGES],
-)
+@pytest.mark.parametrize("edge", SENSOR_EDGES)
 @pytest.mark.parametrize("start", (1, 3, 9))
 def test_step_finds_the_edge_and_returns(monkeypatch, start, edge):
-    kw = {} if edge == SENSOR_EDGE else {"sensor_edge": edge}
-    drive, cbm = probe_cli(monkeypatch, halftrack=start, **kw)
+    drive, cbm = probe_cli(monkeypatch, halftrack=start, sensor_edge=edge)
     out = cli.main(["homeprobe", "--step", "--max-steps", "7"], cbm)
     assert out["sensor_edge"] == edge and out["trace"][-1] == [HOME_HALFTRACK, 1, 0]
     assert drive.bumps == 0 == drive.inner_stops
@@ -56,7 +48,6 @@ def test_step_refusals(monkeypatch):
         cli.main(["homeprobe"], cbm)
 
 
-@NO_EDGE
 def test_step_refuses_a_dead_sensor(monkeypatch):
     drive, cbm = probe_cli(monkeypatch, halftrack=36, sensor_edge=SENSOR_STUCK_OFF)
     with pytest.raises(TrackError, match="clear at halftrack 2"):

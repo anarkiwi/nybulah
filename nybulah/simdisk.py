@@ -12,12 +12,8 @@ from vagrant_moses.drive import Track
 from vagrant_moses.images import disks, mfm
 from vagrant_moses.images.gcr import encode_bits
 
-HT_STOP, HT_MAX, HT_TRACK1 = 0, 84, 2
-PHASES = 4
-SENSOR_EDGES = range(HT_TRACK1, HT_TRACK1 + PHASES)
-SENSOR_STUCK_ON, SENSOR_STUCK_OFF = HT_MAX, HT_STOP - 1
-SENSOR_EDGE = 5
-WD, WD_SEEK, STEP_SLICE = 0x6000, 0x18, 10_000
+HT_MAX = 84
+WD = 0x6000
 
 
 def media(tracks=None, **kw):
@@ -47,18 +43,9 @@ def mfm_media(cylinders=80, sectors=None, **kw):
     return MfmDisk(tracks, **kw)
 
 
-def place_head(drive, cylinder, run=None, budget=1_000_000):
-    """Leave a 1581's carriage at ``cylinder`` with the track register 0, as at power
-    on: a WD Seek (spin-up skipped) steps it there; ``run(cycles)`` lets the drive's
-    time pass (``drive.run`` by default)."""
-    run = drive.run if run is None else run
-    drive.poke(WD + 3, cylinder)
-    drive.poke(WD, WD_SEEK)
-    end = drive.cycles + budget
-    while drive.wd.busy and drive.cycles < end:
-        run(STEP_SLICE)
-    if drive.wd.busy or drive.wd.cylinder != cylinder:
-        raise RuntimeError(f"the carriage did not reach cylinder {cylinder}")
+def place_head(drive, cylinder):
+    """Leave a 1581's carriage at ``cylinder`` with the track register 0, as at power on."""
+    drive.wd.cylinder = cylinder
     drive.poke(WD + 1, 0)
 
 

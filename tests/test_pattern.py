@@ -426,7 +426,7 @@ def unstable_capture(make_rig, monkeypatch, at, ones):
             cells[:] = np.roll(pattern_cells, shift[0])
         weak_cells = shift[0] + weak.offset + np.arange(weak.length + 1)
         cells[weak_cells % len(cells)] = kind in ones
-        drive.insert(held, changed=False)
+        drive.set_track((0, HALFTRACK), held.tracks[(0, HALFTRACK)])
         return run(kind, mode, anchor)
 
     shift = [0]
@@ -437,12 +437,23 @@ def unstable_capture(make_rig, monkeypatch, at, ones):
     return cap, drive.take_trace()["mech"]
 
 
-@pytest.mark.xfail(
-    reason="vagrant-moses: replacing a GCR track mid-run (Drive.insert of a Disk)",
+TS_UNMATCHED = pytest.mark.xfail(
+    reason="nybulah: from mid-sync with the weak region as ones in BITS alone, TS"
+    " sees the end-of-turn syncs twice and the merge matches none of its syncs",
     strict=True,
 )
-@pytest.mark.parametrize("ones", [(), (BITS,), (TB,), (TS,), (BITS, TS)])
-@pytest.mark.parametrize("where", [0, 1, 3])
+LONG_SYNC_CASES = [
+    (
+        pytest.param(where, ones, marks=TS_UNMATCHED)
+        if (where, ones) == (0, (BITS,))
+        else (where, ones)
+    )
+    for where in (0, 1, 3)
+    for ones in ((), (BITS,), (TB,), (TS,), (BITS, TS))
+]
+
+
+@pytest.mark.parametrize("where, ones", LONG_SYNC_CASES)
 def test_ram_capture_around_the_long_sync(make_rig, monkeypatch, where, ones):
     """Starting inside the longest sync, in the tag after it or in the weak
     region, and with the weak region read into the resync's sync by some

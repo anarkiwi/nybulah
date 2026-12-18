@@ -18,16 +18,11 @@ def monitor(drive):
     return mon
 
 
-NO_FAULTS = pytest.mark.xfail(
-    reason="vagrant-moses: no drive RAM faults (stuck bits, coupling, aliased RAM)",
-    raises=NotImplementedError,
-    strict=True,
-)
-
-
-def faulty(**fault):
-    """A 1541 whose RAM carries fault; the native drive has no way to inject it."""
-    raise NotImplementedError(f"drive RAM fault {fault}")
+def faulty(*fault):
+    """A 1541 whose RAM carries ``fault`` (``Drive.add_fault``'s arguments)."""
+    drive = make()
+    drive.add_fault(*fault)
+    return drive
 
 
 @pytest.mark.parametrize(
@@ -78,9 +73,8 @@ def test_drive_writes_the_host_background(bg):
             assert drive.read(page << 8, 256) == want.tobytes()
 
 
-@NO_FAULTS
 def test_stuck_bit_is_located():
-    drive = faulty(addr=0x0642, mask=0x08, value=0x08)
+    drive = faulty("stuck", 0x0642, 0x08, 0x08)
     out = ramtest.RamTest(monitor(drive), "1541", SMALL, ["solid"]).run()
     region = out["regions"]["t"]
     assert not out["ok"] and out["unsafe_pages"] == [0x0600]
@@ -100,9 +94,8 @@ def test_stuck_bit_is_located():
     assert region["address_check"]["first"] == [0x0642, 0x0642]
 
 
-@NO_FAULTS
 def test_coupling_fault_is_located():
-    drive = faulty(aggressor=0x0510, victim=0x0511, bit=0x01)
+    drive = faulty("coupling", 0x0510, 0x01, 0x0511)
     out = ramtest.RamTest(monitor(drive), "1541", SMALL, ["solid"]).run()
     region = out["regions"]["t"]
     assert region["failing_pages"] == {0x0500: region["failures"]}
@@ -112,9 +105,8 @@ def test_coupling_fault_is_located():
     assert {e["element"] for e in region["logged"]} <= {1, 3, 5}
 
 
-@NO_FAULTS
 def test_address_alias_is_located():
-    drive = faulty(expansion=(0x8000, 0xA000), backing=0x1000)
+    drive = make(expansion=((0x8000, 0xA000, 0x1000),))
     out = ramtest.RamTest(monitor(drive), "1541", backgrounds=["addr_hi"]).run()
     exp, base = out["regions"]["expansion"], out["regions"]["base"]
     assert out["unsafe_pages"] == list(range(0x8000, 0xA000, 0x100))

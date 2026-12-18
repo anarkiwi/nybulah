@@ -133,10 +133,6 @@ def test_raw_round_trip(make_rig, g64, tmp_path):
     assert all((again.tracks[k].data == back.tracks[k].data).all() for k in back.tracks)
 
 
-@pytest.mark.xfail(
-    reason="vagrant-moses: replacing a GCR track mid-run (Drive.insert of a Disk)",
-    strict=True,
-)
 def test_verify_catches_corrupt_write(make_rig, g64):
     drive, nib = make_rig("1541")
     write_track = nib.write_track
@@ -144,9 +140,9 @@ def test_verify_catches_corrupt_write(make_rig, g64):
     def corrupting(halftrack, *args, **kw):
         out = write_track(halftrack, *args, **kw)
         if halftrack == 4:
-            media = drive.disk()
-            media.tracks[(0, 4)].cells[3000:3008] ^= 1
-            drive.insert(media, changed=False)
+            track = drive.disk().tracks[(0, 4)]
+            track.cells[3000:3008] ^= 1
+            drive.set_track((0, 4), track)
         return out
 
     nib.write_track = corrupting

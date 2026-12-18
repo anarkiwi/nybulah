@@ -394,10 +394,6 @@ def _plant_before_syncs(cells, anchor):
         cells[np.arange(at, at + len(bits)) % len(cells)] = bits
 
 
-@pytest.mark.xfail(
-    reason="vagrant-moses: replacing a GCR track mid-run (Drive.insert of a Disk)",
-    strict=True,
-)
 def test_ts_anchor_drawn_off_its_angle_on_a_periodic_track(make_rig, monkeypatch):
     """Gaps that read as the anchor only after BITS draw the TS pass off its angle;
     the merge places the syncs where the BITS bytes latched them."""
@@ -409,9 +405,9 @@ def test_ts_anchor_drawn_off_its_angle_on_a_periodic_track(make_rig, monkeypatch
 
     def drawn(kind, mode, anchor=b""):
         if anchor:
-            disk = drive.disk()
-            _plant_before_syncs(disk.tracks[(0, 6)].cells, anchor)
-            drive.insert(disk, changed=False)
+            track = drive.disk().tracks[(0, 6)]
+            _plant_before_syncs(track.cells, anchor)
+            drive.set_track((0, 6), track)
         return run(kind, mode, anchor)
 
     monkeypatch.setattr(nib, "_pass", drawn)

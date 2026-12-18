@@ -170,14 +170,10 @@ def test_write_protect(make_rig):
     assert (track_cells(drive, 36) == before).all()
 
 
-@pytest.mark.xfail(
-    reason="vagrant-moses: a 1571 whose index sensor never sees the hole",
-    strict=True,
-)
 def test_index_write_needs_index(make_rig):
     _, nib = make_rig("1571")
     nib.write_track(36, b"\x55" * 256, start="index")
-    _, nib = make_rig("1571", media(index=False))
+    _, nib = make_rig("1571", media(index_fraction=0.0))
     with pytest.raises(TrackError, match="index"):
         nib.write_track(36, b"\x55" * 256, start="index")
 
