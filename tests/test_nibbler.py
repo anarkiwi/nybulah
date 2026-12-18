@@ -8,16 +8,17 @@ from nybulah.nibbler import (
     ST_FULL,
     ST_KILLER,
     ST_NOSYNC,
+    T2_HI_DELAY,
     Capture,
     Nibbler,
     SyncsNotLocated,
     ZP_SIZE,
     TrackError,
-    t2_value,
     unwrap,
 )
 from nybulah.sim import VIA1, VIA2, dos_call
 from nybulah.simdisk import g64_media, log_bytes, media, track_cells, true_syncs
+from nybulah.tss import t2_value
 
 ZONE_TRACKS = (1, 18, 25, 31)
 CPU_HZ = 1_000_000
@@ -226,7 +227,8 @@ def test_close_restores_state(make_rig):
 
 
 def test_timer_helpers():
-    assert t2_value(3, 0x11) == 0x1203 and t2_value(4, 0x11) == 0x1104
+    assert t2_value(3, 0x11, T2_HI_DELAY) == 0x1203
+    assert t2_value(4, 0x11, T2_HI_DELAY) == 0x1104
     assert unwrap(0x1000, 0x0F00, 0x100) == 0x100
     assert unwrap(0x1000, 0x0F00, 0x10100) == 0x10100
 

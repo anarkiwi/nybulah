@@ -7,6 +7,7 @@ from xsim import (
     ZP,
     assert_returned,
     rand,
+    reference_sum,
     session,
     steady_cycles,
     trace,
@@ -20,15 +21,6 @@ from nybulah.sim import HostGone
 
 MODELS = [("1541", 1.0, 0x8000), ("1571", 0.5, 0x6000)]
 DEVICES = [(9, 9), (10, 8), (10, 9), (10, 10), (10, 11)]
-
-
-def reference_sum(data):
-    s1 = s2 = 0
-    for b in data:
-        t = s1 + b
-        s1, c = t & 0xFF, t >> 8
-        s2 = (s2 + s1 + c) & 0xFF
-    return s1, s2
 
 
 @pytest.mark.parametrize("n", [0, 1, 255, 256, 1000])

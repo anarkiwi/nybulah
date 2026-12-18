@@ -15,6 +15,17 @@ ZP = bytes(range(0x11, 0x18))
 SPARE = 0x0300
 
 
+def reference_sum(received, sent=b""):
+    """6502 semantics of the drive's checksum loops: the receive loop adds each byte
+    with C clear, the send loop enters adc with C = bit 3."""
+    s1 = s2 = 0
+    for b, c in [(b, 0) for b in received] + [(b, b >> 3 & 1) for b in sent]:
+        t = s1 + b + c
+        s1, c = t & 0xFF, t >> 8
+        s2 = (s2 + s1 + c) & 0xFF
+    return s1, s2
+
+
 def rand(n, seed=0):
     return bytes(np.random.default_rng(seed).integers(0, 256, n, dtype=np.uint8))
 

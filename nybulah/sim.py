@@ -8,7 +8,7 @@ initialisation leaves them, so drive code starts as it would after an M-E.
 import numpy as np
 from vagrant_moses.drive import RETURN_TRAP, Disk, Drive, Drives, MfmDisk
 
-from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA, IEC_SRQ, OpenCBMError
+from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA, IEC_SRQ, OpenCBMError, flags
 
 MODELS = ("1541", "1571", "1581")
 ROM_SIZE = {"1541": 0x4000, "1571": 0x8000, "1581": 0x8000}
@@ -107,7 +107,7 @@ def bits(named):
 
 def names(value):
     """``{name: held low}`` of IEC bits."""
-    return {name: bool(value & bit) for bit, name in NAMES}
+    return flags(value, NAMES)
 
 
 class IdleDOSDrive:

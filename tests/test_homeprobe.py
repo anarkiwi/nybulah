@@ -1,11 +1,10 @@
-import contextlib
-import functools
 import json
 
 import pytest
+from simtool import sim_tool
 
 from nybulah import cli, homeprobe
-from nybulah.nibbler import HOME_HALFTRACK, SENSOR_WALK, Nibbler, TrackError
+from nybulah.nibbler import HOME_HALFTRACK, SENSOR_WALK, TrackError
 from nybulah.sim import make
 from nybulah.simdisk import SENSOR_EDGE, SENSOR_EDGES, SENSOR_STUCK_OFF
 from nybulah.simhost import SimCBM, SimMonitor
@@ -17,18 +16,7 @@ NO_EDGE = pytest.mark.xfail(
 
 def probe_cli(monkeypatch, model="1571", dev=8, **kw):
     drive = make(model, unit=dev, **kw)
-    monkeypatch.setattr(
-        homeprobe,
-        "Monitor",
-        lambda cbm, dev, proto: contextlib.nullcontext(SimMonitor(cbm.drive)),
-    )
-    monkeypatch.setattr(
-        homeprobe,
-        "Nibbler",
-        functools.partial(
-            Nibbler, stepms=1, settle_ms=1, spinup_s=0, sleep=lambda s: None
-        ),
-    )
+    sim_tool(monkeypatch, homeprobe, lambda cbm, dev: SimMonitor(cbm.drive))
     return drive, SimCBM(drive, dev=dev)
 
 

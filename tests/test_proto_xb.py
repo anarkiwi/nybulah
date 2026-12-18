@@ -3,23 +3,21 @@
 import struct
 
 import pytest
-from xsim import vanish_mid_block, assert_returned, rand, session, steady_cycles, trace
+from xsim import (
+    assert_returned,
+    rand,
+    reference_sum,
+    session,
+    steady_cycles,
+    trace,
+    vanish_mid_block,
+)
 
 from nybulah import simx
 from nybulah.fastx import XB_CHUNK, xbsum
 from nybulah.monitor import CLOCK_HZ, WATCHDOG_S
 
 MODELS = [("1541", 1.0, 0x8000), ("1571", 0.5, 0x6000)]
-
-
-def reference_sum(received, sent):
-    """6502 semantics of the drive loops: the send loop enters adc with C = bit 3."""
-    s1 = s2 = 0
-    for b, c in [(b, 0) for b in received] + [(b, b >> 3 & 1) for b in sent]:
-        t = s1 + b + c
-        s1, c = t & 0xFF, t >> 8
-        s2 = (s2 + s1 + c) & 0xFF
-    return s1, s2
 
 
 @pytest.mark.parametrize("n", [0, 1, 255, 256, 1000])

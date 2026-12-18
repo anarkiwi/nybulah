@@ -94,16 +94,22 @@ class Timing:
         return 0.5 * self.cyc if self.via is None else self.via
 
     @cached_property
+    def _send_window(self):
+        """Drive -> host: ``(first, last)`` times P0..P3 can be sampled."""
+        w = np.array(SEND_SCHEDULE) * self.cyc
+        return w[1:5] + self.rise, w[2:6] - self.poll
+
+    @cached_property
     def sample(self):
         """Drive -> host: sampling offsets for P0..P3."""
-        w = np.array(SEND_SCHEDULE) * self.cyc
-        return tuple((w[1:5] + self.rise + w[2:6] - self.poll) / 2)
+        first, last = self._send_window
+        return tuple((first + last) / 2)
 
     @cached_property
     def send_margin(self):
         """Slack on each side of every drive -> host sample."""
-        w = np.array(SEND_SCHEDULE) * self.cyc
-        return tuple((w[2:6] - w[1:5] - self.rise - self.poll) / 2)
+        first, last = self._send_window
+        return tuple((last - first) / 2)
 
     @cached_property
     def drive(self):

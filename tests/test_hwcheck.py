@@ -1,5 +1,7 @@
 import json
 
+from simtool import sim_tool
+
 from nybulah import hwcheck
 from nybulah.sim import Bus, make
 from nybulah.simhost import SimCBM
@@ -65,30 +67,15 @@ def test_s3_session(tmp_path):
 
 
 def test_disk_survey_step(tmp_path, monkeypatch):
-    import contextlib
-    import functools
-
     import numpy as np
 
     from vagrant_moses.images import D64, d64_to_g64
-    from nybulah.nibbler import Nibbler
     from nybulah.simdisk import g64_media
     from nybulah.simhost import SimMonitor
 
     image = D64(np.zeros((683, 256), np.uint8))
     drive = make("1541", g64_media(d64_to_g64(image, progress=False)), unit=10)
-    monkeypatch.setattr(
-        hwcheck,
-        "Monitor",
-        lambda cbm, dev, proto: contextlib.nullcontext(SimMonitor(cbm.drives[dev])),
-    )
-    monkeypatch.setattr(
-        hwcheck,
-        "Nibbler",
-        functools.partial(
-            Nibbler, stepms=1, settle_ms=1, spinup_s=0, sleep=lambda s: None
-        ),
-    )
+    sim_tool(monkeypatch, hwcheck, lambda cbm, dev: SimMonitor(cbm.drives[dev]))
     summary, _ = run(SimCBM(drive, dev=10), tmp_path, "--devs", "10", "--disk")
     zones = summary["10"]["disk"]["zones"]
     assert [z["sectors_ok"] for z in zones] == [21, 19, 18, 17]

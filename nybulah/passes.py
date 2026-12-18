@@ -442,6 +442,19 @@ class Syncs:  # pylint: disable=too-many-instance-attributes
         return inside & (self.latched < CELLS * pos) & (self.hi >= 0)
 
 
+def placement_evidence(data):
+    """``(data, latched, evidence)`` of BITS bytes: the bytes as uint8, their latched
+    ones and the evidence :func:`_events_offsets` places pass events on."""
+    data = np.asarray(data, np.uint8)
+    ok, latched = capable(data)
+    return data, latched, (ok, sync_weights(ok, latched), absorbable(data, latched))
+
+
+def whole_syncs(rows, data, latched, unmatched):
+    """Syncs from ``rows`` (as :func:`_syncs`) spanning all of ``data``, untimed."""
+    return _syncs(rows, latched, (0, len(data)), None, unmatched)
+
+
 def _syncs(rows, latched, span, byte_cycles, unmatched):
     """Syncs from ``(position, run, lo, hi)`` rows (run 0: no sync).
 
@@ -740,19 +753,11 @@ def merge_tb(  # pylint: disable=too-many-arguments,too-many-locals
     where the BITS bytes recur. TS measures the boundaries TB cannot, and a
     TS sync TB's wait there cannot hold marks the TB pass as slipped around it.
     """
-    data = np.asarray(data, np.uint8)
+    data, latched, evidence = placement_evidence(data)
     tb = np.asarray(tb, np.int64)
-    ok, latched = capable(data)
-    unstable = absorbable(data, latched)
+    ok, unstable = evidence[0], evidence[2]
     place, trusted, (pos, events, matched) = _place(
-        data,
-        base,
-        tb,
-        ts,
-        anchored,
-        revolution,
-        ts_end,
-        (ok, sync_weights(ok, latched), unstable),
+        data, base, tb, ts, anchored, revolution, ts_end, evidence
     )
     missed = int((~matched).sum())
     keep, after = _monotone(pos)
@@ -958,14 +963,11 @@ def merge_ts(  # pylint: disable=too-many-arguments
     With the ``revolution`` in bytes each sync is also placed a turn away
     where the BITS bytes recur.
     """
-    data = np.asarray(data, np.uint8)
-    ok, latched = capable(data)
-    evidence = (ok, sync_weights(ok, latched), absorbable(data, latched))
+    data, latched, evidence = placement_evidence(data)
     pos, sel, unmatched, _ = _ts_place(
         data, base, ts, CELLS * cell, anchored, revolution, evidence
     )
-    rows = _ts_rows(pos, sel, ts[1], cell)
-    return _syncs(rows, latched, (0, len(data)), None, unmatched)
+    return whole_syncs(_ts_rows(pos, sel, ts[1], cell), data, latched, unmatched)
 
 
 def stream_rows(data, syncs, cell):
@@ -977,6 +979,5 @@ def stream_rows(data, syncs, cell):
 
 def stream_syncs(data, syncs, cell):
     """Syncs of a stream: exact positions from its metadata."""
-    data = np.asarray(data, np.uint8)
     _, latched = capable(data)
-    return _syncs(stream_rows(data, syncs, cell), latched, (0, len(data)), None, 0)
+    return whole_syncs(stream_rows(data, syncs, cell), data, latched, 0)

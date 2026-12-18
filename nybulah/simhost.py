@@ -178,8 +178,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
 
     def iec_poll(self):
         """Current bus state, after letting the drives run briefly."""
-        if not all(d.halted for d in self.drives.values()):
-            self.bus.run_until(16, watch=0)
+        self.idle(16)
         return self.bus.lines()
 
     def iec_set(self, lines):
@@ -203,24 +202,30 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
     def _put(self, line, state):
         (self.iec_set if state else self.iec_release)(line)
 
-    def s1_read(self, size):
-        """xum1541 s1_read_byte, size times."""
+    def _read(self, size, read_byte):
         out = bytearray()
         for _ in range(size):
             self._byte()
-            c = 0
-            for _ in range(8):
-                self._wait(IEC_DATA, False)
-                self.iec_release(IEC_CLOCK)
-                b = self._asserted(IEC_CLOCK)
-                c = c >> 1 | (0x80 if b else 0)
-                self.iec_set(IEC_DATA)
-                self._wait(IEC_CLOCK, not b)
-                self.iec_release(IEC_DATA)
-                self._wait(IEC_DATA, True)
-                self.iec_set(IEC_CLOCK)
-            out.append(c)
+            out.append(read_byte())
         return bytes(out)
+
+    def s1_read(self, size):
+        """xum1541 s1_read_byte, size times."""
+        return self._read(size, self._s1_byte)
+
+    def _s1_byte(self):
+        c = 0
+        for _ in range(8):
+            self._wait(IEC_DATA, False)
+            self.iec_release(IEC_CLOCK)
+            b = self._asserted(IEC_CLOCK)
+            c = c >> 1 | (0x80 if b else 0)
+            self.iec_set(IEC_DATA)
+            self._wait(IEC_CLOCK, not b)
+            self.iec_release(IEC_DATA)
+            self._wait(IEC_DATA, True)
+            self.iec_set(IEC_CLOCK)
+        return c
 
     def s1_write(self, data):
         """xum1541 s1_write_byte for each byte."""
@@ -243,19 +248,18 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
 
     def s2_read(self, size):
         """xum1541 s2_read_byte, size times."""
-        out = bytearray()
-        for _ in range(size):
-            self._byte()
-            c = 0
-            for _ in range(4):
-                self._wait(IEC_CLOCK, True)
-                c = c >> 1 | self._sample()
-                self.iec_release(IEC_ATN)
-                self._wait(IEC_CLOCK, False)
-                c = c >> 1 | self._sample()
-                self.iec_set(IEC_ATN)
-            out.append(c)
-        return bytes(out)
+        return self._read(size, self._s2_byte)
+
+    def _s2_byte(self):
+        c = 0
+        for _ in range(4):
+            self._wait(IEC_CLOCK, True)
+            c = c >> 1 | self._sample()
+            self.iec_release(IEC_ATN)
+            self._wait(IEC_CLOCK, False)
+            c = c >> 1 | self._sample()
+            self.iec_set(IEC_ATN)
+        return c
 
     def s2_write(self, data):
         """xum1541 s2_write_byte for each byte."""

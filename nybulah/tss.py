@@ -9,10 +9,9 @@ import dataclasses
 
 import numpy as np
 
-from .passes import CELLS, DRIFT, _events_offsets, _low_rows, _placed, _syncs
-from .passes import capable, sync_weights
+from .passes import CELLS, DRIFT, _events_offsets, _low_rows, _placed
+from .passes import placement_evidence, whole_syncs
 from .stream import INDEX_SLACK
-from .unstable import absorbable
 
 RECLEN = 8
 K_SHORT, K_LONG, K_INDEX = 4, 5, 6
@@ -200,9 +199,7 @@ def place(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     sync from the pass start at BITS index ``base``, ``pulse`` = (estimate, lo,
     hi) SYNC low cycles, ``cell`` cycles per cell, ``late`` the anchoring index
     record's :meth:`Records.index_late`; placed like TS syncs alongside ``rows``."""
-    data = np.asarray(data, np.uint8)
-    ok, latched = capable(data)
-    evidence = (ok, sync_weights(ok, latched), absorbable(data, latched))
+    data, latched, evidence = placement_evidence(data)
     count = np.asarray(count, np.int64)
     est, plo, phi = (np.asarray(v, float) for v in pulse)
     edge = at_edge(base + count, len(data), revolution, late) if anchored else None
@@ -215,7 +212,7 @@ def place(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     pos, sel = _placed(data, base, count, offs, matched, revolution)
     rows = list(rows) + _low_rows(pos, est[sel], plo[sel], phi[sel], cell, np.inf)
     lost = int((~matched).sum()) + int(np.size(keep) - np.count_nonzero(keep))
-    return _syncs(rows, latched, (0, len(data)), None, lost)
+    return whole_syncs(rows, data, latched, lost)
 
 
 def at_edge(nominal, n, revolution=None, late=INDEX_POLL_BYTES):

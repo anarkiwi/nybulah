@@ -5,6 +5,8 @@ Thresholds are not tuned by hand. Each one is a quantile (``OUTLIER`` or
 sector of the track reads OK, at the standard density, once per revolution.
 """
 
+import functools
+
 import numpy as np
 from vagrant_moses.images.cycle import TrackKind, lag_window
 from vagrant_moses.images.gcr import SECTORS_PER_ZONE, bits_per_revolution
@@ -33,24 +35,25 @@ NIB_FLAGS = (BM_MATCH, BM_NO_CYCLE, BM_NO_SYNC, BM_FF_TRACK)
 FEATURES = ("n_sync", "sync_max", "ratio", "bad_span", "n_hdr", "cycle_z")
 
 
-def _q(values):
+def _finite(values):
     values = np.asarray(values, float)
-    values = values[np.isfinite(values)]
+    return values[np.isfinite(values)]
+
+
+def _q(values):
+    values = _finite(values)
     if len(values) == 0:
         return None
     return [round(float(v), 4) for v in np.quantile(values, QUANTILES)]
 
 
-def _hi(values):
-    values = np.asarray(values, float)
-    values = values[np.isfinite(values)]
-    return float(np.quantile(values, 1 - OUTLIER)) if len(values) else np.inf
+def _quantile(values, q, empty):
+    values = _finite(values)
+    return float(np.quantile(values, q)) if len(values) else empty
 
 
-def _lo(values):
-    values = np.asarray(values, float)
-    values = values[np.isfinite(values)]
-    return float(np.quantile(values, OUTLIER)) if len(values) else -np.inf
+_hi = functools.partial(_quantile, q=1 - OUTLIER, empty=np.inf)
+_lo = functools.partial(_quantile, q=OUTLIER, empty=-np.inf)
 
 
 def distinct_images(survey):

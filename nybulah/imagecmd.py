@@ -89,6 +89,12 @@ def _layout_option(ap):
     )
 
 
+def _source_target(ap):
+    ap.add_argument("source", type=pathlib.Path)
+    ap.add_argument("target", type=pathlib.Path)
+    _layout_option(ap)
+
+
 def _captures_option(ap):
     ap.add_argument(
         "--captures",
@@ -120,11 +126,7 @@ class Convert:
 
     NEEDS_ADAPTER = False
 
-    @staticmethod
-    def add_arguments(ap):
-        ap.add_argument("source", type=pathlib.Path)
-        ap.add_argument("target", type=pathlib.Path)
-        _layout_option(ap)
+    add_arguments = staticmethod(_source_target)
 
     @staticmethod
     def execute(args, _cbm=None):
@@ -367,10 +369,8 @@ class Patch:
 
     @staticmethod
     def add_arguments(ap):
-        ap.add_argument("source", type=pathlib.Path)
-        ap.add_argument("target", type=pathlib.Path)
+        _source_target(ap)
         _patch_options(ap)
-        _layout_option(ap)
 
     @staticmethod
     def execute(args, _cbm=None):

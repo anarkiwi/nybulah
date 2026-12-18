@@ -18,6 +18,7 @@ from .analysis.mfm import ST_CRC, ST_RNF
 from .formats.mfmcap import MfmCapture
 from .link import WATCHDOG_IDLE_S, WATCHDOG_S, HandshakeTimeout
 from .monitor import Monitor, drivecode
+from .opencbm import flags
 
 CODE_BASE, CODE2, SPLIT = 0x0300, 0x0782, 0x0200
 CIA_PA = 0x4000
@@ -65,7 +66,7 @@ PB_WPRT = 0x40
 DOS_JOBS, JOB_RESET, JOB_DONE = 0x0002, 0x82, 0x80
 DOS_FLUSH_S = 32 * 0.010  # sieeeset controller ticks before DOS writes its cache back
 JOB_WAIT_S = 3 * 0.255 + 1.0  # reset_ctl: two delays and its register test
-STATUS = {"t0": ST_T0, "index": ST_IP, "wprot": ST_WP, "motor": ST_MO}
+STATUS = ((ST_T0, "t0"), (ST_IP, "index"), (ST_WP, "wprot"), (ST_MO, "motor"))
 
 
 class TrackError(IOError):
@@ -107,10 +108,6 @@ def restore_trace(steps, result, elapsed_us, rs):
         "elapsed_us": elapsed_us,
         "pulses": 0xFF - track if deadline else round(elapsed_us / STEP_US),
     }
-
-
-def _bits(value, names):
-    return {k: bool(value & v) for k, v in names.items()}
 
 
 def pa_state(pa, pb):
@@ -217,7 +214,7 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
         pb = self._result(PB_AT, 1)[0]
         return (
             {"status": status, "track_register": track}
-            | _bits(status, STATUS)
+            | flags(status, STATUS)
             | pa_state(pa, pb)
         )
 

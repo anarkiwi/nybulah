@@ -59,12 +59,19 @@ def track_view(media, cyl):
     return view, np.r_[np.diff(ends) < 16, False]
 
 
-def cia_writes(drive, reg):
-    """``(cycles, values)`` of the traced writes to an 8520 register."""
+def cia_access(drive):
+    """``(access, written, reg)`` of the traced accesses: which are real writes to
+    the 8520, and the register each addresses."""
     access = drive.take_trace()["access"]
     addr = access["addr"].astype(np.int64)
-    hit = (addr >> 13 == CIA_PAGE) & (addr & 0xF == reg) & (access["write"] > 0)
-    hit &= access["dummy"] == 0
+    cia = (addr >> 13 == CIA_PAGE) & (access["write"] > 0) & (access["dummy"] == 0)
+    return access, cia, addr & 0xF
+
+
+def cia_writes(drive, reg):
+    """``(cycles, values)`` of the traced writes to an 8520 register."""
+    access, written, regs = cia_access(drive)
+    hit = written & (regs == reg)
     return access["cycle"][hit].astype(np.int64), access["value"][hit]
 
 
@@ -427,11 +434,9 @@ PB_CLK = 0x08
 def sdr_writes_with_clk(drive):
     """``(cycles, values, clk)`` of the traced SDR writes, ``clk`` whether port B's
     last write before each held CLK."""
-    access = drive.take_trace()["access"]
-    addr = access["addr"].astype(np.int64)
-    cia = (addr >> 13 == CIA_PAGE) & (access["write"] > 0) & (access["dummy"] == 0)
-    sdr = cia & (addr & 0xF == CIA_SDR)
-    prb = cia & (addr & 0xF == CIA_PRB)
+    access, written, regs = cia_access(drive)
+    sdr = written & (regs == CIA_SDR)
+    prb = written & (regs == CIA_PRB)
     last = np.maximum.accumulate(np.where(prb, np.arange(len(access)), -1))[sdr]
     pb = np.where(last >= 0, access["value"][np.maximum(last, 0)], 0)
     return (

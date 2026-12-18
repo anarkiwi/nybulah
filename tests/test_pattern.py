@@ -1,7 +1,6 @@
 """pattern: write the test track on a simulated 1571, verify it there by stream and
 RAM captures and on a simulated 1541 by RAM captures; alignment and slips."""
 
-import contextlib
 import functools
 import json
 import pathlib
@@ -9,6 +8,7 @@ import types
 
 import numpy as np
 import pytest
+from simtool import sim_model_tool
 from test_stream import RAM_PASS_US, rig
 from vagrant_moses.images.gcr import (
     bit_rate,
@@ -30,16 +30,7 @@ from nybulah.simhost import SimCBM, SimMonitor
 HALFTRACK = 36
 
 
-def patch(monkeypatch, model, mon):
-    monkeypatch.setattr(pattern, "identify_model", lambda cbm, dev: model)
-    monkeypatch.setattr(
-        pattern, "Monitor", lambda cbm, dev, proto: contextlib.nullcontext(mon)
-    )
-    monkeypatch.setattr(
-        pattern,
-        "Nibbler",
-        functools.partial(Nibbler, stepms=1, spinup_s=0, sleep=lambda s: None),
-    )
+patch = functools.partial(sim_model_tool, module=pattern)
 
 
 def clean(report, path):

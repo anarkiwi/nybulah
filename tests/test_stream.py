@@ -1,7 +1,5 @@
 """Streaming capture: drive/stream.s on the timed 1571 with the firmware v12 adapter model."""
 
-import contextlib
-import functools
 import json
 import math
 import struct
@@ -12,6 +10,7 @@ from vagrant_moses.drive import MECH_SYNC
 from vagrant_moses.images.cycle import find_cycle
 from vagrant_moses.images.gcr import bits_per_revolution
 from vagrant_moses.images.sector import SectorError, decode_track
+from simtool import sim_tool
 
 from nybulah import cli, disk, simsrq, streamprobe
 from nybulah import stream as fmt
@@ -492,16 +491,7 @@ def probe_rig(monkeypatch, tracks, halftrack, **kw):
     """streamprobe against the timed 1571; returns (cbm, drive)."""
     cbm, drive, nib = rig(tracks, halftrack=halftrack, **kw)
     monkeypatch.setattr(streamprobe, "identify_model", lambda cbm, dev: "1571")
-    monkeypatch.setattr(
-        streamprobe, "Monitor", lambda cbm, dev, proto: contextlib.nullcontext(nib.mon)
-    )
-    monkeypatch.setattr(
-        streamprobe,
-        "Nibbler",
-        functools.partial(
-            Nibbler, stepms=1, settle_ms=1, spinup_s=0, sleep=lambda s: None
-        ),
-    )
+    sim_tool(monkeypatch, streamprobe, lambda cbm, dev: nib.mon)
     return cbm, drive
 
 

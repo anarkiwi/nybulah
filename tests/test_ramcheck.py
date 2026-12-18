@@ -1,6 +1,5 @@
 """ramcheck: RAM captures against a stream of the same track, and the comparison."""
 
-import contextlib
 import dataclasses
 import functools
 import json
@@ -8,11 +7,12 @@ import pathlib
 
 import numpy as np
 import pytest
+from simtool import sim_model_tool
 from test_stream import RAM_PASS_US, rig
 from vagrant_moses.images import D64, d64_to_g64
 
 from nybulah import cli, ramcheck
-from nybulah.nibbler import HOME_HALFTRACK, Capture, Nibbler, TrackError
+from nybulah.nibbler import HOME_HALFTRACK, Capture, TrackError
 from nybulah.sim import make
 from nybulah.simdisk import SENSOR_EDGE, g64_media
 from nybulah.simhost import SimCBM, SimMonitor
@@ -21,16 +21,7 @@ HW = pathlib.Path(__file__).parent / "data" / "hw"
 S4 = HW / "s4-1571"
 
 
-def patch(monkeypatch, model, mon):
-    monkeypatch.setattr(ramcheck, "identify_model", lambda cbm, dev: model)
-    monkeypatch.setattr(
-        ramcheck, "Monitor", lambda cbm, dev, proto: contextlib.nullcontext(mon)
-    )
-    monkeypatch.setattr(
-        ramcheck,
-        "Nibbler",
-        functools.partial(Nibbler, stepms=1, spinup_s=0, sleep=lambda s: None),
-    )
+patch = functools.partial(sim_model_tool, module=ramcheck)
 
 
 def test_1571_ram_captures_match_the_stream(monkeypatch, capsys, g64, tmp_path):

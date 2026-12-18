@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from simtool import sim_tool
 
 from nybulah import bench, cli, opencbm
 from nybulah.sim import make
@@ -65,26 +66,11 @@ def test_drivecode_env_fallback(tmp_path, monkeypatch):
 
 
 def disk_cli(monkeypatch, model, media=None, dev=10):
-    import contextlib
-    import functools
-
     from nybulah import diskcmd
-    from nybulah.nibbler import Nibbler
     from nybulah.simhost import SimMonitor
 
     drive = make(model, media, unit=dev)
-    monkeypatch.setattr(
-        diskcmd,
-        "Monitor",
-        lambda cbm, dev, proto: contextlib.nullcontext(SimMonitor(cbm.drive)),
-    )
-    monkeypatch.setattr(
-        diskcmd,
-        "Nibbler",
-        functools.partial(
-            Nibbler, stepms=1, settle_ms=1, spinup_s=0, sleep=lambda s: None
-        ),
-    )
+    sim_tool(monkeypatch, diskcmd, lambda cbm, dev: SimMonitor(cbm.drive))
     return tracked(drive)
 
 

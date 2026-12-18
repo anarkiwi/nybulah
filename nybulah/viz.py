@@ -11,6 +11,7 @@ import pathlib
 import numpy as np
 from vagrant_moses.images.g64 import SIDE1
 
+from . import fluxviz
 from .analysis.diskmap import (
     FAULT_MARK,
     UNSTABLE_MARK,
@@ -74,10 +75,6 @@ def terminal_strip(dmap, width=64):
 def legend_line():
     """Key to :func:`terminal_strip` characters."""
     return " ".join(f"{c!r}={label}" for c, label in zip(CHARS, LABELS))
-
-
-def _sides(dmap):
-    return [s for s in (0, SIDE1) if ((dmap.keys & SIDE1) == s).any()]
 
 
 def _rings(dmap, grid, side):
@@ -163,7 +160,7 @@ def disk_figure(dmap, rev=None, size=(6.4, 4.4), dpi=100):
 
     fig = Figure(figsize=size, dpi=dpi, facecolor=SURFACE)
     raster = dmap.raster(rev)
-    sides = _sides(dmap)
+    sides = fluxviz.sides(dmap.keys)
     width = 0.72 / len(sides)
     for i, side in enumerate(sides):
         name = (
@@ -251,7 +248,7 @@ def _frames(dmap, mode, count):
             for r, (img, boxes) in enumerate(disks)
         ]
     image, boxes = _render(disk_figure(dmap))
-    disks = [boxes[i] for i in range(len(_sides(dmap)))]
+    disks = [boxes[i] for i in range(len(fluxviz.sides(dmap.keys)))]
     fractions = np.arange(count) / count
     return [
         (_rotate(image, disks, 360 * f), disks, _readout(dmap, f)) for f in fractions

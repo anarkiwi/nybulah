@@ -13,6 +13,12 @@ IEC_RESET = 0x08
 IEC_SRQ = 0x10
 IO_TIMEOUT_MS = int(os.environ.get("XUM1541_IO_TIMEOUT_MS", "30000"), 0)
 
+
+def flags(value, named):
+    """``{name: set}`` of ``value`` for each ``(bit, name)`` pair of ``named``."""
+    return {name: bool(value & bit) for bit, name in named}
+
+
 _FD = ctypes.c_ssize_t
 _BUF = ctypes.c_char_p
 _PROTOS = {

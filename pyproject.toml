@@ -13,7 +13,7 @@ dependencies = ["numpy>=1.26", "numba>=0.60", "tqdm>=4.66", "vagrant-moses[image
 
 [project.optional-dependencies]
 viz = ["matplotlib>=3.8", "pillow>=10.1"]
-dev = ["pytest>=8", "pytest-xdist>=3", "pytest-cov>=5", "black>=24", "pylint>=3", "jennings>=0.24.0"]
+dev = ["pytest>=8", "pytest-xdist>=3", "pytest-cov>=5", "black>=24", "pylint>=3", "jennings>=0.24.0", "pysayme>=0.10.0"]
 
 [project.scripts]
 nybulah = "nybulah.cli:console"
@@ -42,6 +42,12 @@ markers = [
     "slow: whole-disk simulations",
     "vice: drive code on VICE (x64sc, x128 on PATH: the test-vice image)",
 ]
+
+[tool.pysayme]
+roots = ["nybulah", "tests", "tools"]
+
+[tool.pysayme.allow]
+"nybulah/simx.py:Timing.sample -> nybulah/simx.py:Timing.send_margin" = "both read the one send window (Timing._send_window): the sample offset is its midpoint, the margin its half-width"
 
 [tool.coverage.run]
 core = "sysmon"
