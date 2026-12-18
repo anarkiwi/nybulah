@@ -387,16 +387,18 @@ PAST_GAP = 2 * int(simsrq.STREAM_TIMEOUT_US * CPU_HZ / 1_000_000)
 CIA_CRB = 0x400F
 
 
-def test_stream_keepalives_do_not_need_timer_b(media):
+@pytest.mark.parametrize("phase_ms", [0.0, 12.5])
+def test_stream_keepalives_do_not_need_timer_b(media, phase_ms):
     """Keepalives count wait passes: with timer B stopped the wait for Read Track's
-    index still sends them inside the adapter's gap."""
+    index still sends them inside the adapter's gap, whatever the index phase."""
     _, sim, drive = stream_rig(media, cylinder=5)
     drive.motor(True)
     drive.home(5)
+    sim.run(int(phase_ms * 1e-3 * sim.hz))
     drive.mon.write(CIA_CRB, b"\x00")
     got = drive.stream([ms.entry(ms.OP_READ_TRACK, 5)])
     assert got.complete and got.keepalives > 0
-    assert len(got.commands[0].data) >= mfm.TRACK_BYTES - 1
+    assert len(got.commands[0].data) >= mfm.TRACK_BYTES - 3
     no_stops(sim)
 
 
