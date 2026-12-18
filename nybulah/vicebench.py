@@ -12,11 +12,11 @@ import sys
 import tempfile
 
 import numpy as np
+from vagrant_moses.images import d81, mfm
 
 from . import r1581, vice
 from . import mfmstream as ms
-from .analysis import mfm
-from .formats import d81
+from .analysis.mfm import ST_DELETED, ST_DRQ, ST_LOST, plan_track, rle
 from .monitor import drivecode
 
 UNIT = 9
@@ -89,7 +89,7 @@ def wd_commands(history):
         span = np.arange(c + 1, end)
         status = span[~store[span] & (addr[span] == WD_STATUS) & (value[span] >= 0)]
         data = span[addr[span] == WD_DATA]
-        drq = status[(value[status] & mfm.ST_DRQ) != 0]
+        drq = status[(value[status] & ST_DRQ) != 0]
         gaps = np.diff(clock[data])[1:]
         worst = int(np.argmax(gaps)) + 1 if len(gaps) else None
         pcs = (
@@ -176,7 +176,7 @@ def _status(st):
 def write_track_case(bench, image):
     """Write Track of an RLE image: its status."""
     status = bench.drive.write_track(image)
-    return {"status": _status(status), "ok": not status & (r1581.ST_WP | mfm.ST_LOST)}
+    return {"status": _status(status), "ok": not status & (r1581.ST_WP | ST_LOST)}
 
 
 def write_sectors_case(bench, cylinder, rows, deleted):
@@ -187,11 +187,11 @@ def write_sectors_case(bench, cylinder, rows, deleted):
     history = bench.mon.history()
     commands = wd_commands(history[history["clock"] > c0])
     reads = [bench.drive.read_sector(cylinder, r + 1) for r in range(len(rows))]
-    marks = [bool(st & mfm.ST_DELETED) for _, st in reads]
+    marks = [bool(st & ST_DELETED) for _, st in reads]
     return {
         "status": _status(status),
         "written": written,
-        "lost_data": bool(status & mfm.ST_LOST),
+        "lost_data": bool(status & ST_LOST),
         "read_status": [_status(st) for _, st in reads],
         "data_ok": all(np.array_equal(d, w) for (d, _), w in zip(reads, rows)),
         "marks_ok": marks == [deleted] * len(rows),
@@ -211,9 +211,9 @@ def writes(code=None, cylinder=39, side=0, seed=1):
     try:
         bench.place(cylinder, side)
         report["pattern"] = write_track_case(
-            bench, mfm.rle(PATTERN * PATTERN_REPEATS + [mfm.GAP_BYTE])
+            bench, rle(PATTERN * PATTERN_REPEATS + [mfm.GAP_BYTE])
         )
-        plan = mfm.plan_track(mfm.standard_layout(cylinder, side))
+        plan = plan_track(mfm.standard_layout(cylinder, side))
         report["layout"] = write_track_case(bench, plan.image)
         for deleted in (True, False):
             report[f"sectors_deleted_{int(deleted)}"] = write_sectors_case(

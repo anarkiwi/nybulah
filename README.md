@@ -69,7 +69,7 @@ nybulah survey CORPUS --out survey/             # corpus statistics and threshol
 - [hardware.md](docs/hardware.md): bus sessions, hardware check, probes, firmware, transfer rates
 - [protocol.md](docs/protocol.md): X, burst X, SRQ and streaming wire protocols
 - [disk.md](docs/disk.md): drive routines, capture passes, D64/D71 and raw image reading and writing, assembling and patching G64s, head location
-- [analysis.md](docs/analysis.md): GCR, revolution detection, faults, disk map, flux view, MFM
+- [analysis.md](docs/analysis.md): faults, disk map, flux view, 1581 WD177x tracks, on the `vagrant_moses.images` codecs
 - [formats.md](docs/formats.md): image formats, flux decoding, licences
 - [scenarios.md](docs/scenarios.md): track scenarios in preserved images
 - [comparison.md](docs/comparison.md): other tools, historic copiers, gaps

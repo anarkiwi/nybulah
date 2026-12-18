@@ -9,9 +9,9 @@ import pathlib
 import numpy as np
 import pytest
 from test_stream import RAM_PASS_US, rig
+from vagrant_moses.images import D64, d64_to_g64
 
 from nybulah import cli, ramcheck
-from nybulah.formats import D64, d64_to_g64
 from nybulah.nibbler import HOME_HALFTRACK, Capture, Nibbler, TrackError
 from nybulah.simdisk import SENSOR_EDGES, Media, disk_drive
 from nybulah.simhost import SimCBM, SimMonitor

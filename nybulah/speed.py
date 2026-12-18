@@ -8,8 +8,8 @@ its independent windows.
 """
 
 import numpy as np
+from vagrant_moses.images.cycle import DEFAULT_ALPHA, _threshold
 
-from .analysis.cycle import DEFAULT_ALPHA, _threshold
 from .passes import CPU_HZ, TB_LOOP
 
 MAD_SIGMA = 1.4826

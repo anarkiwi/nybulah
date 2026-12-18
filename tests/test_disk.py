@@ -1,9 +1,9 @@
 import numpy as np
 import pytest
+from vagrant_moses.images import D71, d64_to_g64
+from vagrant_moses.images.sector import SectorError
 
 from nybulah import disk
-from nybulah.analysis.sector import SectorError
-from nybulah.formats import D71, d64_to_g64
 from nybulah.nibbler import Capture
 from nybulah.simdisk import Media
 

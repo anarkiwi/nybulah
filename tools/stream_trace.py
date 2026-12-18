@@ -10,6 +10,8 @@ import bisect
 import pathlib
 import sys
 
+from vagrant_moses.images import d64_to_g64
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
@@ -18,7 +20,6 @@ from conftest import random_d64  # noqa: E402
 from stream_margin import MONITOR, STREAM_MHZ, labels  # noqa: E402
 from test_stream import rig  # noqa: E402
 
-from nybulah.formats import d64_to_g64  # noqa: E402
 from nybulah.simdisk import Media, log_bytes  # noqa: E402
 
 

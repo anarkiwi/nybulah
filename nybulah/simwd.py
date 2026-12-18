@@ -9,9 +9,8 @@ first; the spindle turns while PA2 runs the motor; events run lazily up to each 
 
 import numpy as np
 from numba import njit
-
-from .analysis.crc import SYNC3, TABLE
-from .analysis.mfm import SYNC_BYTE_CELLS, data_bits, is_sync, mfm_word
+from vagrant_moses.images.crc import SYNC3, TABLE
+from vagrant_moses.images.mfm import SYNC_BYTE_CELLS, data_bits, is_sync, mfm_word
 
 CPU_HZ = 2_000_000  # sm schematic sheet 2: 16 MHz Y1 / 74LS93 U10 = PHI0 2 MHz
 MFM_BPS = 250_000  # ds general description: double density data rate
@@ -176,7 +175,7 @@ def put(w, m, j, v, mark):
 
 @kernel
 def crc(c, v):
-    """CRC-16-CCITT of one more byte (analysis.crc)."""
+    """CRC-16-CCITT of one more byte (vagrant_moses.images.crc)."""
     return (c << 8 & 0xFFFF) ^ np.int64(TABLE[(c >> 8 ^ v) & 0xFF])
 
 

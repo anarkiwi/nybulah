@@ -12,10 +12,10 @@ Each `Capture` holds:
 - `circular`: the bits are exactly one revolution;
 - `index`: bit offsets of index pulses, so multi-revolution captures keep
   their revolution boundaries;
-- for flux sources, `flux` and `flux_index`: transition and index times in
-  16 MHz clocks, with one revolution normalised to 300 rpm;
+- for SCP and KryoFlux sources, `flux` and `flux_index`: transition and index
+  times in 16 MHz clocks, with one revolution normalised to 300 rpm;
 - for NIB, NB2 and NBZ, `framed`: the byte-ready capture from
-  `analysis.capture.framed_capture`. In this case `bits` is its restored
+  `vagrant_moses.images.capture.framed_capture`. In this case `bits` is its restored
   stream. Nibbler capture records (`from_nibbler`) keep the record itself
   as `framed`, or the index edges of a stream.
 
@@ -60,11 +60,11 @@ From the command line:
 `nybulah.formats.mfmcap.load_disk(path)` loads D81, IMD and 1581 capture npz
 files, or a directory of capture npz files, into an `MfmDisk`. It returns None
 for other files. `MfmDisk.tracks` maps `(cylinder, physical head)` to
-`analysis.mfm.MfmTrack` decodes of Read Track output or media. `MfmDisk.ids`
+`vagrant_moses.images.mfm.MfmTrack` decodes of Read Track output or media. `MfmDisk.ids`
 holds the Read Address lists. `nybulah info`, `info --map`, `map` and
 `convert` (to `.d81`, `.imd` or `.npz`) accept these files.
 
-**D81** (`formats.d81`). The image is 80 tracks × 40 sectors × 256 bytes,
+**D81** (`vagrant_moses.images.d81`). The image is 80 tracks × 40 sectors × 256 bytes,
 in (track, sector) order, with 3200 optional error bytes. `D81.info()` reads:
 
 - the header 40/0 (`newdsk.src`): directory link at 0, format byte at 2, name
@@ -72,7 +72,7 @@ in (track, sector) order, with 3200 optional error bytes. `D81.info()` reads:
 - the BAM 40/1–2 (`mapit.src`): 40 tracks per block, 6 bytes per track from
   offset 16 (free count, then a bitmap with 1 = free).
 
-`to_tracks` formats every side with `analysis.mfm.standard_layout`. The two
+`to_tracks` formats every side with `vagrant_moses.images.mfm.standard_layout`. The two
 halves of a physical sector take the more severe error byte. `from_decodes`
 keeps the best read of each physical sector over all revolutions.
 
@@ -106,7 +106,7 @@ every one in a directory.
 
 ## Flux to bits
 
-`nybulah.analysis.flux.decode_flux` decodes flux the way the 1541 read
+`vagrant_moses.images.p64.decode_flux` decodes flux the way the 1541 read
 circuit does:
 
 - On each flux transition, the circuit reloads the 16 MHz divider (16 − zone)
@@ -130,21 +130,13 @@ inferred:
 - `--layout` overrides it.
 
 P64 weak pulses fire with probability strength / 2³², so such tracks are read
-as several revolutions. `track_from_bits(bits, weak=…)` writes chosen bit
-spans as weak pulses.
+as several revolutions (`vagrant_moses.images.p64.read_track`).
+`track_from_bits(bits, weak=…)` writes chosen bit spans as weak pulses.
 
 ## Licences
 
-- **BCL LZ77 (NBZ).** BCL is by Marcus Geelnard, zlib/libpng licence (see the
-  `lz.c` header in BCL 1.2.0 on SourceForge). No maintained Python binding
-  exists; the PyPI package `bcl` is an unrelated cryptography library. The
-  codec was written from the BCL stream format. Its output decodes with BCL,
-  and BCL's output decodes here. No nibtools (GPL) code was used.
 - **IMD.** Implemented from the format chapter of `IMD.TXT` (ImageDisk 1.18,
   Dave Dunfield); no ImageDisk code was used.
-- **P64.** Implemented from the specification in the VICE manual. The
-  reference `p64.c` by Benjamin Rosseaux is under the zlib licence. The writer
-  produces byte-identical output to it.
 - **SCP and KryoFlux.** The `greaseweazle` package is public domain
   (Unlicense), but:
   - it is not on PyPI;

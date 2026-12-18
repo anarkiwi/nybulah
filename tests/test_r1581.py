@@ -5,11 +5,21 @@ import json
 
 import numpy as np
 import pytest
+from vagrant_moses.images import d81, mfm
 
 from nybulah import cli, disk1581, monitor, r1581, simsrq, simx
 from nybulah import mfmstream as ms
-from nybulah.analysis import mfm
-from nybulah.formats import d81
+from nybulah.analysis.mfm import (
+    BYTE_US,
+    ST_CRC,
+    ST_DELETED,
+    ST_LOST,
+    ST_RNF,
+    plan_track,
+    read_track_view,
+    rle,
+    unrle,
+)
 from nybulah.formats.mfmcap import load_captures
 from nybulah.link import BASE, WATCHDOG_IDLE_S
 from nybulah.monitor import Monitor, drivecode
@@ -38,7 +48,7 @@ def media_fixture():
 def track_view(media, cyl):
     """Read Track's bytes of side 0 (media head 1) of cyl, and which of them the next
     follows within 16 cells (a re-frame): those a drive may lose."""
-    view, ends = mfm.read_track_view(*media.track(cyl, 1)[:2])
+    view, ends = read_track_view(*media.track(cyl, 1)[:2])
     return view, np.r_[np.diff(ends) < 16, False]
 
 
@@ -206,10 +216,10 @@ def test_read_sector_ram(media):
     drive.seek(10)
     drive.side(0)
     data, status = drive.read_sector(10, 4)
-    assert status & (mfm.ST_CRC | mfm.ST_RNF) == 0
+    assert status & (ST_CRC | ST_RNF) == 0
     assert np.array_equal(data, payload(10, 0, 4))
     _, status = drive.read_sector(10, 11)
-    assert status & mfm.ST_RNF
+    assert status & ST_RNF
     no_stops(sim)
 
 
@@ -228,11 +238,11 @@ def test_write_track_loads_every_byte_wt_lead_ahead(layout):
     if layout == "short_tokens":
         dr = np.array([0x11, 0x22, 0x22, 0x22, 0x33, 0x44, 0x44, 0x44] * 400 + [0x4E])
     else:
-        dr = mfm.unrle(mfm.plan_track(mfm.standard_layout(0, 0)).image)
+        dr = unrle(plan_track(mfm.standard_layout(0, 0)).image)
     sim.wd.drq_slack = NEVER
-    status = drive.write_track(mfm.rle(dr))
+    status = drive.write_track(rle(dr))
     data, _, _ = sim.wd.media.track(0, 1)
-    assert not status & mfm.ST_LOST and sim.wd.drq_slack >= WT_LEAD
+    assert not status & ST_LOST and sim.wd.drq_slack >= WT_LEAD
     assert np.array_equal(data, stream_track(dr, len(data))[0])
     no_stops(sim)
 
@@ -248,7 +258,7 @@ def test_write_sectors_load_every_byte_wt_lead_ahead(deleted):
     rows = np.random.default_rng(int(deleted)).integers(0, 256, (10, 512), np.uint8)
     sim.wd.drq_slack = NEVER
     status, written = drive.write_sectors(0, 1, rows, deleted)
-    assert (written, status & mfm.ST_LOST) == (10, 0) and sim.wd.drq_slack >= WT_LEAD
+    assert (written, status & ST_LOST) == (10, 0) and sim.wd.drq_slack >= WT_LEAD
     for r in (1, 10):
         data, st = drive.read_sector(0, r)
         assert np.array_equal(data, rows[r - 1]) and bool(st & 0x20) == deleted
@@ -266,14 +276,14 @@ def test_write_track_and_sectors_ram():
     data[2] = 0xF6
     specs = mfm.standard_layout(3, 1, data)
     specs[5].deleted = True
-    plan = mfm.plan_track(specs)
-    assert drive.write_track(plan.image) & (r1581.ST_WP | mfm.ST_LOST) == 0
+    plan = plan_track(specs)
+    assert drive.write_track(plan.image) & (r1581.ST_WP | ST_LOST) == 0
     for first, rows, deleted in disk1581.write_runs(plan.writes):
         assert drive.write_sectors(3, first, rows, deleted)[1] == len(rows)
     for r in (1, 3, 6):
         got, status = drive.read_sector(3, r)
         assert np.array_equal(got, data[r - 1])
-        assert bool(status & mfm.ST_DELETED) == (r == 6)
+        assert bool(status & ST_DELETED) == (r == 6)
     assert 0 < sim.wd.drq_wait <= DRQ_WINDOW
     drive.close()
     no_stops(sim)
@@ -304,7 +314,7 @@ def test_stream_read_track_revolutions(media):
     assert np.allclose(turns, np.round(turns), atol=1e-3) and (turns >= 1).all()
     assert (np.diff(writes) >= 40).all()
     span = cap.rev_end_us - cap.rev_start_us
-    assert np.all(np.abs(span - mfm.TRACK_BYTES * mfm.BYTE_US) < 2 * mfm.BYTE_US)
+    assert np.all(np.abs(span - mfm.TRACK_BYTES * BYTE_US) < 2 * BYTE_US)
     assert 0 < sim.wd.drq_wait <= DRQ_WINDOW
     no_stops(sim)
 
@@ -317,7 +327,7 @@ def test_stream_sectors_and_ids(media):
     drive.side(1)
     reads = drive.read_sectors(40, 1, 10)
     for _, r, data, status in reads:
-        assert status & (mfm.ST_CRC | mfm.ST_RNF) == 0
+        assert status & (ST_CRC | ST_RNF) == 0
         assert np.array_equal(data, payload(40, 1, r))
     ids = drive.read_ids(12)
     assert set(ids.ids[:, 2]) == set(range(1, 11))
@@ -747,7 +757,7 @@ def test_cli_streamprobe_reports_the_track_stream_when_a_later_step_fails(
     assert (stream["adapter"], stream["drive_end"]) == ("done", "done")
     view, short = track_view(media, 39)
     assert stream["bytes"] >= len(view) - short.sum() - 1
-    assert [st & ~mfm.ST_LOST for st in stream["rev_status"]] == [0x80]
+    assert [st & ~ST_LOST for st in stream["rev_status"]] == [0x80]
     assert sim.wd.cylinder == 0
     no_stops(sim)
 
@@ -772,8 +782,8 @@ def test_nonstandard_layout_written_and_captured():
     drive.home(2)
     drive.seek(3)
     drive.side(0)
-    plan = mfm.plan_track(protected_layout(3, 0))
-    assert drive.write_track(plan.image) & mfm.ST_LOST == 0
+    plan = plan_track(protected_layout(3, 0))
+    assert drive.write_track(plan.image) & ST_LOST == 0
     for first, rows, deleted in disk1581.write_runs(plan.writes):
         drive.write_sectors(3, first, rows, deleted)
     ids = drive.read_ids(16).decode()[0].sectors
@@ -785,8 +795,8 @@ def test_nonstandard_layout_written_and_captured():
     assert sizes[10] == 1 and sizes[11] == 0
     reads = drive.read_sectors(3, 1, 11)
     status = {r: st for _, r, _, st in reads}
-    assert status[3] & mfm.ST_CRC and status[5] & mfm.ST_DELETED
-    assert status[4] & mfm.ST_RNF
+    assert status[3] & ST_CRC and status[5] & ST_DELETED
+    assert status[4] & ST_RNF
     assert len(reads[9][2]) == 256 and len(reads[10][2]) == 128
     track = drive.read_track(1).decode()[0]
     flags = track.sectors["flags"]
@@ -802,12 +812,12 @@ def test_cylinder_80_like_wheels():
     drive.home(0)
     drive.seek(80)
     drive.side(0)
-    plan = mfm.plan_track(mfm.standard_layout(80, 0, sectors(80, 0)))
-    assert drive.write_track(plan.image) & (r1581.ST_WP | mfm.ST_LOST) == 0
+    plan = plan_track(mfm.standard_layout(80, 0, sectors(80, 0)))
+    assert drive.write_track(plan.image) & (r1581.ST_WP | ST_LOST) == 0
     for first, rows, deleted in disk1581.write_runs(plan.writes):
         drive.write_sectors(80, first, rows, deleted)
     data, status = drive.read_sector(80, 5)
-    assert status & (mfm.ST_CRC | mfm.ST_RNF) == 0
+    assert status & (ST_CRC | ST_RNF) == 0
     assert np.array_equal(data, sectors(80, 0)[4])
     drive.close()
     assert sim.wd.cylinder == 0

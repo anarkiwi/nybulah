@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
+from vagrant_moses.images import G64, G64Track
 
-from nybulah.formats import G64, G64Track
 from nybulah.sim import SimIOWrite
 from nybulah.simdisk import HT_MAX, HT_STOP, Media, disk_drive
 from nybulah.simhost import SimMonitor

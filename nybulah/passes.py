@@ -10,11 +10,11 @@ from statistics import NormalDist
 
 import numba
 import numpy as np
+from vagrant_moses.images.capture import trailing_ones
+from vagrant_moses.images.gcr import NOMINAL_RPM, SYNC_MIN_BITS, bit_rate, to_bits
 
-from .analysis.capture import trailing_ones
 from .eventalign import align
 from .unstable import absorbable
-from .analysis.gcr import NOMINAL_RPM, SYNC_MIN_BITS, bit_rate, to_bits
 
 TB_CHAIN = 12
 TB_BODY, TB_PAGE_BODY = 14, 27

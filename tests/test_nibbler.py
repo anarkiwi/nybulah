@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
+from vagrant_moses.images.gcr import speed_zone, to_bits
+from vagrant_moses.images.sector import SectorError, decode_track
 
-from nybulah.analysis.gcr import speed_zone, to_bits
-from nybulah.analysis.sector import SectorError, decode_track
 from nybulah.nibbler import (
     NPAGES,
     ST_FULL,

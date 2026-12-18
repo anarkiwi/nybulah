@@ -10,12 +10,16 @@ import types
 import numpy as np
 import pytest
 from test_stream import RAM_PASS_US, rig
+from vagrant_moses.images.gcr import (
+    bit_rate,
+    bits_per_revolution,
+    decode_bits,
+    track_capacity,
+)
+from vagrant_moses.images.sector import SectorError, decode_track
 
 from nybulah import cli, disk, passes, pattern, speed
 from nybulah.analysis import pattern as pt
-from nybulah.analysis.gcr import bit_rate, bits_per_revolution, decode_bits
-from nybulah.analysis.gcr import track_capacity
-from nybulah.analysis.sector import SectorError, decode_track
 from nybulah.link import WATCHDOG_IDLE_S
 from nybulah.monitor import DriveLost
 from nybulah.nibbler import BITS, TB, TS, Capture, Nibbler, TrackError

@@ -6,17 +6,17 @@ import json
 import pathlib
 
 import numpy as np
+from vagrant_moses.images import d81, mfm
+from vagrant_moses.images.d64 import write_d64
+from vagrant_moses.images.g64 import write_g64
+from vagrant_moses.images.p64 import write_p64
+from vagrant_moses.images.sector import SectorError
 
 from . import fluxcmd, viz
-from .analysis import mfm
 from .analysis.diskmap import Cls, disk_map, load_thresholds
 from .analysis.mfmmap import mfm_disk_map
-from .analysis.sector import SectorError
-from .formats import assemble, d81, imd, mfmcap
+from .formats import assemble, imd, mfmcap
 from .formats import image as images
-from .formats.d64 import write_d64
-from .formats.g64 import write_g64
-from .formats.p64 import write_p64
 
 WRITERS = {
     ".g64": lambda img, unf: write_g64(images.to_g64(img, True, unf)),

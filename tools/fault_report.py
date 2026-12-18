@@ -8,9 +8,9 @@ from collections import Counter
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.capture import segments
+from vagrant_moses.images.cycle import TrackKind, find_cycle
 
-from nybulah.analysis.capture import segments
-from nybulah.analysis.cycle import TrackKind, find_cycle
 from nybulah.analysis.faults import FaultKind, capture_faults
 from nybulah.nibbler import Capture
 

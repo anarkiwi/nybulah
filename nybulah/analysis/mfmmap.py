@@ -6,9 +6,10 @@ index pulse (WD1772 datasheet), so revolutions are compared without alignment.
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images import mfm
+from vagrant_moses.images.g64 import FIRST_HALFTRACK, SIDE1
 
-from ..formats.g64 import FIRST_HALFTRACK, SIDE1
-from . import mfm
+from .mfm import compare_revolutions
 from .diskmap import REGION_DTYPE, DiskMap, Kind, _rows, stability
 
 MFM_KINDS = {
@@ -128,7 +129,7 @@ def track_regions(track, cylinder, side):
 
 def _weak(tracks):
     """DISAGREE regions of every revolution's minority payload bytes."""
-    _, weak = mfm.compare_revolutions(tracks)
+    _, weak = compare_revolutions(tracks)
     out = []
     for rev in np.unique(weak["rev"]):
         w = weak[weak["rev"] == rev]

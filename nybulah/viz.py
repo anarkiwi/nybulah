@@ -9,6 +9,7 @@ import html
 import pathlib
 
 import numpy as np
+from vagrant_moses.images.g64 import SIDE1
 
 from .analysis.diskmap import (
     FAULT_MARK,
@@ -18,7 +19,6 @@ from .analysis.diskmap import (
     Kind,
     Stability,
 )
-from .formats.g64 import SIDE1
 from .formats.image import track_name
 
 PALETTE = (

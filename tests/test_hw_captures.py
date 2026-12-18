@@ -4,18 +4,18 @@ import pathlib
 
 import numpy as np
 import pytest
-
-from nybulah.analysis.capture import ByteCapture, segments
-from nybulah.analysis.cycle import (
+from vagrant_moses.images.capture import ByteCapture, segments
+from vagrant_moses.images.cycle import (
     TrackKind,
     extract_revolution,
     find_cycle,
     lag_window,
     revolution_spans,
 )
+from vagrant_moses.images.gcr import sectors_per_track, speed_zone
+from vagrant_moses.images.sector import SectorError, decode_track, header_tracks
+
 from nybulah.analysis.faults import capture_faults
-from nybulah.analysis.gcr import sectors_per_track, speed_zone
-from nybulah.analysis.sector import SectorError, decode_track, header_tracks
 from nybulah.nibbler import Capture
 
 DATA = pathlib.Path(__file__).parent / "data" / "hw"

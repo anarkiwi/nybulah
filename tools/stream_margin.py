@@ -16,6 +16,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.gcr import bits_per_revolution
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
@@ -24,7 +25,6 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 # pylint: disable=protected-access
 from test_stream import rig  # noqa: E402
 
-from nybulah.analysis.gcr import bits_per_revolution  # noqa: E402
 from nybulah.simdisk import Media, sync_track  # noqa: E402
 
 STREAM_MHZ = 2  # stream.s cycles per microsecond

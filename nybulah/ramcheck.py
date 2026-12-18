@@ -10,10 +10,10 @@ import pathlib
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.capture import segments
+from vagrant_moses.images.sector import SectorError, decode_track
 
 from . import homeprobe
-from .analysis.capture import segments
-from .analysis.sector import SectorError, decode_track
 from .monitor import Monitor, protocols
 from .nibbler import MAX_HALFTRACK, SETTLE_MS, Capture, Nibbler
 from .ramprobe import identify_model

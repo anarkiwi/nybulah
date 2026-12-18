@@ -27,7 +27,7 @@ verified.
 | Drive | `drive/track.s` | Step, select motor, density and side, capture or write raw bytes, time syncs |
 | Nibbler | `nybulah.nibbler` | Talks to `track.s` through any `Monitor` (s1-s4), or streams (1571, s4, firmware v12). Returns `Capture` records |
 | Passes | `nybulah.passes` | Host model of the capture passes: sample windows, anchors, merge |
-| Disk | `nybulah.disk` | Track jobs: decodes with `nybulah.analysis`, formats tracks, verifies |
+| Disk | `nybulah.disk` | Track jobs: decodes with `vagrant_moses.images`, formats tracks, verifies |
 | Raw disk | `nybulah.rawdisk` | Raw track jobs: captures to G64, fits raw tracks to the drive, writes and verifies them |
 | Simulator | `nybulah.sim`, `simdisk`, `simfast`, `simhost` | jennings drive model with media, stepper, VIA2 and WD1770 index; its compiled mirror; host stand-ins |
 

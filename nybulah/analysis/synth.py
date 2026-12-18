@@ -1,9 +1,8 @@
 """Synthetic drive captures of known tracks, for testing and calibration."""
 
 import numpy as np
-
-from .capture import SYNC_ERROR_BITS, ByteCapture
-from .gcr import (
+from vagrant_moses.images.capture import SYNC_ERROR_BITS, ByteCapture
+from vagrant_moses.images.gcr import (
     CLOCK_HZ,
     NOMINAL_RPM,
     SYNC_MIN_BITS,
@@ -14,7 +13,7 @@ from .gcr import (
     to_bits,
     track_capacity,
 )
-from .sector import (
+from vagrant_moses.images.sector import (
     DATA_GCR_BYTES,
     HEADER_GAP_BYTES,
     HEADER_GCR_BYTES,

@@ -8,10 +8,8 @@ import dataclasses
 
 import numpy as np
 from numba import njit
-
-from .analysis.capture import trailing_ones
-from .analysis.gcr import SYNC_MIN_BITS as SYNC_ONES
-from .analysis.gcr import to_bits
+from vagrant_moses.images.capture import trailing_ones
+from vagrant_moses.images.gcr import SYNC_MIN_BITS as SYNC_ONES, to_bits
 
 ESC = 0x00
 KIND = 0x03

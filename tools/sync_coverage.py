@@ -13,6 +13,8 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.capture import trailing_ones
+from vagrant_moses.images.gcr import bits_per_revolution, to_bits
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
@@ -22,8 +24,6 @@ from stream_margin import labels  # noqa: E402
 from test_stream import rig, sdr_writes  # noqa: E402
 
 from nybulah.analysis import pattern as pt  # noqa: E402
-from nybulah.analysis.capture import trailing_ones  # noqa: E402
-from nybulah.analysis.gcr import bits_per_revolution, to_bits  # noqa: E402
 from nybulah.pattern import _load_truth  # noqa: E402  pylint: disable=protected-access
 from nybulah.simdisk import Media, log_bytes, sync_track  # noqa: E402
 

@@ -10,9 +10,9 @@ import json
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images import mfm
 
 from nybulah import r1581, simfast, simsrq, simx
-from nybulah.analysis import mfm
 from nybulah.link import WATCHDOG_IDLE_S
 from nybulah.monitor import Monitor
 from nybulah.sim import Drive1581

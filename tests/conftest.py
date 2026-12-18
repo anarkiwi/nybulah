@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
+from vagrant_moses.images import D64, d64_to_g64
 
-from nybulah.formats import D64, d64_to_g64
 from nybulah import simfast
 from nybulah.nibbler import Nibbler
 from nybulah.simdisk import Media, disk_drive

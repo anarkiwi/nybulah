@@ -10,9 +10,14 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 from tqdm import tqdm
-
-from ..analysis.capture import framed_capture, segments
-from ..analysis.cycle import (
+from vagrant_moses.images.capture import framed_capture, segments
+from vagrant_moses.images.convert import (
+    _score,
+    d64_to_g64,
+    g64_to_d64,
+    revolution_bytes,
+)
+from vagrant_moses.images.cycle import (
     NOMINAL_PERIOD,
     Cycle,
     TrackKind,
@@ -20,19 +25,28 @@ from ..analysis.cycle import (
     find_cycle,
     lag_window,
 )
-from ..analysis.flux import ROTATION_TICKS, decode_flux, estimate_zone
-from ..analysis.gcr import runs_of_ones, sectors_per_track, to_bits
-from ..analysis.sector import SectorError, decode_track, sync_headers
-from .convert import _score, d64_to_g64, g64_to_d64, revolution_bytes
-from .d64 import read_d64
-from .g64 import FIRST_HALFTRACK, G64, SIDE1, G64Track, read_g64
+from vagrant_moses.images.d64 import read_d64
+from vagrant_moses.images.disks import is_nb2
+from vagrant_moses.images.g64 import FIRST_HALFTRACK, G64, SIDE1, G64Track, read_g64
+from vagrant_moses.images.gcr import runs_of_ones, sectors_per_track, to_bits
+from vagrant_moses.images.nbz import lz_decompress
+from vagrant_moses.images.nib import NIB_SIGNATURE, read_nib
+from vagrant_moses.images.p64 import (
+    P64,
+    P64_WEAK_REVOLUTIONS,
+    ROTATION_TICKS,
+    P64Track,
+    decode_flux,
+    estimate_zone,
+    read_p64,
+    read_track,
+    track_from_bits,
+)
+from vagrant_moses.images.sector import SectorError, decode_track, sync_headers
+
 from .kryoflux import STREAM_NAME, read_stream
-from .nbz import lz_decompress
-from .nib import NB2_PASSES, NIB_HEADER, NIB_SIGNATURE, NIB_TRACK, read_nib
-from .p64 import P64, STRONG, P64Track, read_p64, track_from_bits, track_times
 from .scp import read_scp
 
-P64_WEAK_REVOLUTIONS = 5
 CAPTURE_PATTERN = "read-*.npz"
 SIDE1_TRACK_BASE = 35
 LAYOUTS = {
@@ -242,13 +256,10 @@ def from_p64(p64, revolutions=P64_WEAK_REVOLUTIONS, rng=0):
     """Decode P64 pulses; tracks with weak pulses read ``revolutions`` times."""
     image = DiskImage("p64", source=p64)
     for key, track in p64.tracks.items():
-        revs = 1 if (track.strengths == STRONG).all() else revolutions
-        times, index = track_times(track, revs, rng)
-        cap = flux_capture(times, index)
-        cap.strengths, cap.circular = track.strengths, revs == 1
-        if revs == 1:
-            cap.index = None
-        image.tracks[key] = [cap]
+        bits, index, zone = read_track(track, revolutions, rng)
+        image.tracks[key] = [
+            Capture(bits, zone, index is None, index=index, strengths=track.strengths)
+        ]
     return image
 
 
@@ -259,14 +270,8 @@ def from_d64(d64):
     return image
 
 
-def _is_nb2(buf):
-    table = np.frombuffer(buf, np.uint8, NIB_HEADER - 0x10, 0x10).reshape(-1, 2)
-    entries = int(np.argmin(np.append(table[:, 0], 0) != 0))
-    return entries > 0 and len(buf) >= NIB_HEADER + entries * 4 * NB2_PASSES * NIB_TRACK
-
-
 def _nib(buf, kind=None):
-    nb2 = _is_nb2(buf)
+    nb2 = is_nb2(buf)
     image = from_nib(read_nib(buf, nb2), kind or ("nb2" if nb2 else "nib"))
     image.meta["nb2"] = nb2
     return image

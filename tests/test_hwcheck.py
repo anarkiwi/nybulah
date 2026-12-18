@@ -73,7 +73,7 @@ def test_disk_survey_step(tmp_path, monkeypatch):
 
     import numpy as np
 
-    from nybulah.formats import D64, d64_to_g64
+    from vagrant_moses.images import D64, d64_to_g64
     from nybulah.nibbler import Nibbler
     from nybulah.simdisk import Media, disk_drive
     from nybulah.simhost import SimMonitor

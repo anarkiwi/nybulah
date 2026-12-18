@@ -8,10 +8,10 @@ import pytest
 from numpy.lib.stride_tricks import sliding_window_view
 from test_pattern import HALFTRACK, HW_PATTERN, patch, track_of
 from test_stream import RAM_PASS_US, rig
+from vagrant_moses.images.gcr import bits_per_revolution
 
 from nybulah import cli, disk, pattern
 from nybulah.analysis import pattern as pt
-from nybulah.analysis.gcr import bits_per_revolution
 from nybulah.nibbler import MAX_HALFTRACK, Capture, TrackError
 from nybulah.simdisk import Media, disk_drive
 from nybulah.simhost import SimCBM, SimMonitor

@@ -8,12 +8,12 @@ import struct
 
 import numpy as np
 import pytest
+from vagrant_moses.images.cycle import find_cycle
+from vagrant_moses.images.gcr import bits_per_revolution
+from vagrant_moses.images.sector import SectorError, decode_track
 
 from nybulah import cli, disk, simsrq, simx, streamprobe
 from nybulah import stream as fmt
-from nybulah.analysis.cycle import find_cycle
-from nybulah.analysis.gcr import bits_per_revolution
-from nybulah.analysis.sector import SectorError, decode_track
 from nybulah.formats.image import Capture as ImageCapture
 from nybulah.formats.image import revolution
 from nybulah.link import BASE

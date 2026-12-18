@@ -6,13 +6,13 @@ sector of the track reads OK, at the standard density, once per revolution.
 """
 
 import numpy as np
+from vagrant_moses.images.cycle import TrackKind, lag_window
+from vagrant_moses.images.gcr import SECTORS_PER_ZONE, bits_per_revolution
+from vagrant_moses.images.nib import BM_FF_TRACK, BM_MATCH, BM_NO_CYCLE, BM_NO_SYNC
+from vagrant_moses.images.sector import GAP_BYTE, SectorError
 
-from .analysis.cycle import TrackKind, lag_window
-from .analysis.gcr import SECTORS_PER_ZONE, bits_per_revolution
 from .analysis.regions import Block
-from .analysis.sector import GAP_BYTE, SectorError
 from .formats.image import SIDE1_TRACK_BASE
-from .formats.nib import BM_FF_TRACK, BM_MATCH, BM_NO_CYCLE, BM_NO_SYNC
 
 OUTLIER = 1e-3
 MAJORITY = 0.5

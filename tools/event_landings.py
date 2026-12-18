@@ -10,10 +10,10 @@ import json
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.gcr import to_bits
 
 from nybulah import passes
 from nybulah.analysis import pattern as pt
-from nybulah.analysis.gcr import to_bits
 from nybulah.nibbler import Capture
 from nybulah.unstable import absorbable
 

@@ -1,5 +1,3 @@
-import base64
-import hashlib
 import io
 import json
 import os
@@ -8,68 +6,45 @@ import zipfile
 
 import numpy as np
 import pytest
-
-from nybulah import cli
-from nybulah.analysis import gcr
-from nybulah.analysis.cycle import TrackKind
-from nybulah.analysis.flux import (
-    ROTATION_TICKS,
-    decode_flux,
-    estimate_zone,
-    interval_bits,
-)
-from nybulah.analysis.sector import SectorError, format_track
-from nybulah.analysis.synth import simulate_capture, simulate_flux
-from nybulah.formats import (
+from vagrant_moses.images import (
     D64,
     G64,
     G64Track,
     Nib,
     NibEntry,
     d64_to_g64,
-    image as images,
-    load,
-    loads,
+    gcr,
+    nbz,
+    p64,
     read_g64,
-    to_d64,
-    to_g64,
-    to_p64,
     write_d64,
     write_g64,
     write_nib,
 )
-from nybulah.formats import kryoflux, nbz, p64
-from nybulah.formats.g64 import EXT_DTYPE, SIDE1
-from nybulah.formats.kryoflux import read_stream, write_stream
-from nybulah.formats.nbz import lz_compress, lz_decompress, read_nbz, write_nbz
-from nybulah.formats.nib import NIB_TRACK
-from nybulah.formats.p64 import (
+from vagrant_moses.images.cycle import TrackKind
+from vagrant_moses.images.g64 import EXT_DTYPE, SIDE1
+from vagrant_moses.images.nbz import lz_compress, lz_decompress, read_nbz, write_nbz
+from vagrant_moses.images.nib import NIB_TRACK
+from vagrant_moses.images.p64 import (
     P64,
+    ROTATION_TICKS,
     STRONG,
     P64Track,
+    estimate_zone,
     read_p64,
     track_from_bits,
     track_times,
     write_p64,
 )
+from vagrant_moses.images.sector import SectorError, format_track
+
+from nybulah import cli
+from nybulah.analysis.synth import simulate_capture, simulate_flux
+from nybulah.formats import image as images, load, loads, to_d64, to_g64, to_p64
+from nybulah.formats import kryoflux
+from nybulah.formats.kryoflux import read_stream, write_stream
 from nybulah.formats.scp import FLAG_TPI96, SCP, FluxTrack, read_scp, write_scp
 
-# Produced by BCL 1.2.0 LZ_CompressFast from _BCL_PLAIN.
-_BCL_PLAIN = b"nybulah " * 40 + bytes(range(256)) + bytes(300) + b"nybulah " * 3
-_BCL_VECTOR = base64.b64decode(
-    "AW55YnVsYWggAQgIARAQASAgAUBAAYEAgQABQEAAAQACAwQFBgcICQoLDA0ODxAREhMUFRYXGBka"
-    "GxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJT"
-    "VFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouM"
-    "jY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TF"
-    "xsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+"
-    "/wAAAAABBAQBCAgBEBABICABQEABgQCBAAEsLAEYhEQ="
-)
-# SHA-256 of the P64 reference implementation's output for _P64_PULSES.
-_P64_REFERENCE = "13d02c7f43b6121c2daa8d9d32db39ec714d3ef094929e842a657ccb967fe3bf"
-_P64_PULSES = {
-    2: ([100, 152, 204, 256, 3199990], [STRONG, STRONG, 1 << 31, STRONG, STRONG]),
-    36: ([5000, 5052], [STRONG, 1]),
-}
 # Standard 1541 track per density zone.
 _ZONE_TRACK = {3: 1, 2: 20, 1: 26, 0: 31}
 _JITTER = 0.05
@@ -92,19 +67,6 @@ def _flux_track(bits, zone, revs=3, rpm=300.0, seed=0, hz=40e6):
     times, index = simulate_flux(bits, zone, revs, _JITTER, rpm, rng=seed)
     samples = np.rint(times * hz).astype(np.int64)
     return FluxTrack(np.diff(np.concatenate(([0], samples))), np.rint(index * hz), hz)
-
-
-def test_bcl_known_vector_and_roundtrip():
-    assert lz_decompress(_BCL_VECTOR).tobytes() == _BCL_PLAIN
-    rng = np.random.default_rng(0)
-    for data in (b"", b"a", b"\0\1", bytes(3), _BCL_PLAIN, rng.bytes(5000)):
-        packed = lz_compress(data)
-        assert lz_decompress(packed).tobytes() == data
-    runs = np.tile(rng.integers(0, 256, 700, dtype=np.uint8), 17).tobytes()
-    assert len(lz_compress(runs)) < len(runs) // 4
-    for bad in (b"\1\1", b"\1\1\x84", b"\1x\1\4\x09"):
-        with pytest.raises(ValueError):
-            lz_decompress(bad)
 
 
 def test_nbz_roundtrip_and_sniff():
@@ -163,24 +125,6 @@ def test_g71_ext_roundtrip():
     assert single[:8] == b"GCR-1541" and read_g64(single).ext is None
     with pytest.raises(ValueError):
         read_g64(raw[:-1000])
-
-
-@pytest.mark.parametrize("zone", range(4))
-def test_read_circuit_cell_windows(zone):
-    quarter = 16 - zone
-    for cells in range(1, 6):
-        nominal = 4 * quarter * cells
-        lo, hi = nominal - 2 * quarter + 1, nominal + 2 * quarter
-        assert interval_bits([lo, hi, lo - 1, hi + 1], zone).tolist() == [
-            cells,
-            cells,
-            cells - 1,
-            cells + 1,
-        ]
-    times = np.cumsum([0, 5 * 4 * quarter, 4 * quarter, 4 * quarter])
-    bits, index = decode_flux(times, zone, [0.0, times[1] + 1])
-    assert bits.tolist() == [1, 0, 0, 0, 1, 1, 1] and index.tolist() == [0, 5]
-    assert decode_flux([5.0], zone)[0].size == 0
 
 
 @pytest.mark.parametrize("zone", range(4))
@@ -255,23 +199,6 @@ def test_flux_layout_vote():
         loads(write_scp(SCP({0: blank}, flags=FLAG_TPI96))).meta["layout"]
         == "half-cylinders"
     )
-
-
-def test_p64_reference_vector_and_errors():
-    image = P64({k: P64Track(*v) for k, v in _P64_PULSES.items()})
-    raw = write_p64(image)
-    assert hashlib.sha256(raw).hexdigest() == _P64_REFERENCE
-    back = read_p64(raw)
-    for key, (positions, strengths) in _P64_PULSES.items():
-        assert back.tracks[key].positions.tolist() == positions
-        assert back.tracks[key].strengths.tolist() == strengths
-    two = read_p64(write_p64(P64({2 | SIDE1: P64Track([1, 2, 3])}, write_protect=True)))
-    assert two.sides == 2 and two.write_protect and list(two.tracks) == [2 | SIDE1]
-    corrupt = bytearray(raw)
-    corrupt[40] ^= 1
-    for bad in (bytes(corrupt), raw[:-1], b"P64-1541" + bytes(4)):
-        with pytest.raises(ValueError):
-            read_p64(bad)
 
 
 def test_p64_from_per_byte_speed():

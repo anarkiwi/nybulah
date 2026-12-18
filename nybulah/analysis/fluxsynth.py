@@ -1,9 +1,9 @@
 """Synthetic flux images of a DOS disk with known physical features at known angles."""
 
 import numpy as np
+from vagrant_moses.images.gcr import bits_per_revolution, speed_zone, to_bits
+from vagrant_moses.images.p64 import divider
 
-from .flux import divider
-from .gcr import bits_per_revolution, speed_zone, to_bits
 from .synth import _data_span, _dos, _long_sync
 
 JITTER = 0.03

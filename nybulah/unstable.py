@@ -7,8 +7,7 @@ Both sources and the switch rates are fitted to the bits by expectation maximisa
 
 import numba
 import numpy as np
-
-from .analysis.gcr import to_bits
+from vagrant_moses.images.gcr import to_bits
 
 ZEROS = 2
 TOLERANCE = 1e-9

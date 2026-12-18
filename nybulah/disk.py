@@ -7,10 +7,12 @@ from collections import Counter
 
 import numpy as np
 from tqdm import tqdm
-
-from .analysis.cycle import MEASURED_TOLERANCE
-from .analysis.gcr import bit_rate, sectors_per_track, speed_zone
-from .analysis.sector import (
+from vagrant_moses.images.cycle import MEASURED_TOLERANCE
+from vagrant_moses.images.d64 import BAM_TRACK, D64
+from vagrant_moses.images.d71 import D71, SIDE_TRACKS
+from vagrant_moses.images.g64 import SIDE1
+from vagrant_moses.images.gcr import bit_rate, sectors_per_track, speed_zone
+from vagrant_moses.images.sector import (
     GAP_BYTE,
     SectorError,
     decode_track,
@@ -18,9 +20,7 @@ from .analysis.sector import (
     header_tracks,
     merge_decodes,
 )
-from .formats.d64 import BAM_TRACK, D64
-from .formats.d71 import D71, SIDE_TRACKS
-from .formats.g64 import SIDE1
+
 from .nibbler import NPAGES, ST_NOSYNC, TrackError
 
 SIDE1_TRACK_BASE = SIDE_TRACKS

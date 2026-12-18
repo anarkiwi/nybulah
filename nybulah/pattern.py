@@ -14,10 +14,10 @@ import sys
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.gcr import NOMINAL_RPM, bit_rate, bits_per_revolution
 
 from .analysis import pattern as pt
 from .analysis.synth import byte_capture
-from .analysis.gcr import NOMINAL_RPM, bit_rate, bits_per_revolution
 from .disk import Archive, TrackJob, revolution_cells, revolution_stream
 from .monitor import Monitor
 from .nibbler import CPU_HZ, HOME_HALFTRACK, MAX_HALFTRACK, ST_NOINDEX, Capture

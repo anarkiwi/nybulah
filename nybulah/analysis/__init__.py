@@ -1,83 +1,10 @@
-"""Transport-independent GCR analysis: codec, sectors and revolution detection."""
+"""Capture analysis on top of :mod:`vagrant_moses.images`: faults, disk maps, flux
+views and synthetic captures."""
 
-from .cycle import (
-    Cycle,
-    TrackKind,
-    extract_revolution,
-    find_cycle,
-    header_period,
-    index_align,
-    revolution_spans,
-)
 from .faults import FaultKind, capture_faults, gcr_faults
-from .gcr import (
-    bit_rate,
-    bits_per_revolution,
-    decode,
-    decode_bits,
-    encode,
-    encode_bits,
-    rotate,
-    runs_of_ones,
-    sectors_per_track,
-    speed_zone,
-    sync_mask,
-    to_bits,
-    to_bytes,
-    track_capacity,
-)
-from .capture import (
-    ByteCapture,
-    Segments,
-    capture_bits,
-    framed_capture,
-    segments,
-    trailing_ones,
-)
-from .sector import (
-    SectorError,
-    TrackDecode,
-    decode_track,
-    format_track,
-    header_tracks,
-    merge_decodes,
-)
 
 __all__ = [
-    "ByteCapture",
-    "Cycle",
     "FaultKind",
-    "Segments",
     "capture_faults",
-    "framed_capture",
     "gcr_faults",
-    "header_period",
-    "revolution_spans",
-    "segments",
-    "SectorError",
-    "TrackDecode",
-    "TrackKind",
-    "bit_rate",
-    "bits_per_revolution",
-    "capture_bits",
-    "decode",
-    "decode_bits",
-    "decode_track",
-    "encode",
-    "encode_bits",
-    "extract_revolution",
-    "find_cycle",
-    "format_track",
-    "header_tracks",
-    "index_align",
-    "merge_decodes",
-    "rotate",
-    "runs_of_ones",
-    "sectors_per_track",
-    "speed_zone",
-    "sync_mask",
-    "to_bits",
-    "to_bytes",
-    "track_capacity",
-    "trailing_ones",
 ]

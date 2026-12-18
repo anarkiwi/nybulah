@@ -3,10 +3,10 @@ import re
 
 import numpy as np
 import pytest
+from vagrant_moses.images import D64, d64_to_g64
+from vagrant_moses.images.gcr import bits_per_revolution, encode, to_bits
 
 from nybulah import eventalign, passes
-from nybulah.analysis.gcr import bits_per_revolution, encode, to_bits
-from nybulah.formats import D64, d64_to_g64
 from nybulah.nibbler import READ, Capture, cell_cycles
 from nybulah.simdisk import Media, log_bytes, sync_track, true_syncs
 

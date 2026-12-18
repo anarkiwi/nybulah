@@ -3,19 +3,29 @@ to the drive's revolution and verified by re-capture."""
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.convert import _score
+from vagrant_moses.images.cycle import (
+    MEASURED_TOLERANCE,
+    TrackKind,
+    extract_revolution,
+    find_cycle,
+)
+from vagrant_moses.images.g64 import SIDE1, table_entry
+from vagrant_moses.images.gcr import (
+    NOMINAL_RPM,
+    SYNC_MIN_BITS,
+    bit_rate,
+    runs_of_ones,
+    to_bits,
+    to_bytes,
+)
+from vagrant_moses.images.sector import GAP_BYTE
 
 from . import passes
 from . import stream as fmt
-from .analysis.cycle import MEASURED_TOLERANCE, TrackKind
-from .analysis.cycle import extract_revolution, find_cycle
-from .analysis.gcr import NOMINAL_RPM, SYNC_MIN_BITS, bit_rate, runs_of_ones
-from .analysis.gcr import to_bits, to_bytes
 from .analysis.regions import agreement, canonical_keep, ranges
-from .analysis.sector import GAP_BYTE
 from .disk import SIDE1_TRACK_BASE, Archive, TrackJob, calibrate, cells_at
 from .disk import revolution_cells, revolution_stream
-from .formats.convert import _score
-from .formats.g64 import SIDE1, table_entry
 from .formats.image import DiskImage, from_nibbler, revolution, to_g64, track_zone
 from .nibbler import CELLS_PER_BYTE, MAX_HALFTRACK, TrackError
 

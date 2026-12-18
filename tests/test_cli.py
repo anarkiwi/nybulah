@@ -93,7 +93,7 @@ def test_read_and_write_commands(monkeypatch, tmp_path):
     import numpy as np
 
     from nybulah import disk
-    from nybulah.formats import D64, d64_to_g64, read_d64, write_d64
+    from vagrant_moses.images import D64, d64_to_g64, read_d64, write_d64
     from nybulah.simdisk import Media
 
     image = D64(np.random.default_rng(5).integers(0, 256, (683, 256), np.uint8))
@@ -120,7 +120,7 @@ def test_raw_write_read_and_convert_commands(monkeypatch, tmp_path):
     import numpy as np
 
     from nybulah import rawdisk
-    from nybulah.formats import D64, G64, d64_to_g64, write_g64
+    from vagrant_moses.images import D64, G64, d64_to_g64, write_g64
 
     rng = np.random.default_rng(6)
     g64 = d64_to_g64(D64(rng.integers(0, 256, (683, 256), np.uint8)), progress=False)
@@ -146,7 +146,7 @@ def test_raw_write_read_and_convert_commands(monkeypatch, tmp_path):
 def test_disk_command_refusals(monkeypatch, tmp_path):
     import numpy as np
 
-    from nybulah.formats import D71, write_d71
+    from vagrant_moses.images import D71, write_d71
 
     path = tmp_path / "in.d71"
     path.write_bytes(write_d71(D71(np.zeros((1366, 256), np.uint8))))

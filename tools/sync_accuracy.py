@@ -14,8 +14,8 @@ import os
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.gcr import bits_per_revolution
 
-from nybulah.analysis.gcr import bits_per_revolution
 from nybulah.nibbler import Nibbler
 from nybulah.simdisk import Media, disk_drive, log_bytes, sync_track
 from nybulah.simhost import SimMonitor

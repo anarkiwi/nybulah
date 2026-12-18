@@ -11,9 +11,10 @@ import time
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images import mfm
 
 from . import mfmstream as ms
-from .analysis import mfm
+from .analysis.mfm import ST_CRC, ST_RNF
 from .formats.mfmcap import MfmCapture
 from .link import WATCHDOG_IDLE_S, WATCHDOG_S, HandshakeTimeout
 from .monitor import Monitor, drivecode
@@ -243,10 +244,10 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
     def read_id(self):
         """The next ID: ``{c, h, r, n, crc_ok, status, time_us}``, or None."""
         status = self._call("readaddr", tmo=self._tmo(RNF_REVS + 1))[0]
-        if status == ST_FAIL or status & mfm.ST_RNF:
+        if status == ST_FAIL or status & ST_RNF:
             return None
         c, h, r, n = self._result(ID_AT, 4)
-        crc_ok = not status & mfm.ST_CRC
+        crc_ok = not status & ST_CRC
         return {"c": c, "h": h, "r": r, "n": n, "crc_ok": crc_ok, "status": status}
 
     def estimate(self):
@@ -339,7 +340,7 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
         return status, written
 
     def write_track(self, image):
-        """Write Track from an RLE image (:func:`mfm.rle`); returns the status."""
+        """Write Track from a :func:`.analysis.mfm.rle` image; returns the status."""
         self._buffer(np.asarray(image, np.uint8).tobytes())
         return self._call("writetrk", cyl=self.cylinder, buf=BUFFER, tmo=self._tmo(3))[
             0
@@ -447,7 +448,7 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
             [ms.entry(ms.OP_INDEX), ms.entry(ms.OP_READ_ADDRESS, rep=count)]
             + [ms.entry(ms.OP_INDEX, rep=2)]
         )
-        cmds = [c for c in got.commands if len(c.data) == 6 or c.status & mfm.ST_RNF]
+        cmds = [c for c in got.commands if len(c.data) == 6 or c.status & ST_RNF]
         return MfmCapture(
             "ids",
             self.cylinder,

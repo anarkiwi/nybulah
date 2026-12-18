@@ -3,9 +3,8 @@
 from dataclasses import dataclass, field
 
 import numpy as np
-
-from ..analysis.flux import ROTATION_TICKS
-from ..analysis.gcr import CLOCK_HZ
+from vagrant_moses.images.gcr import CLOCK_HZ
+from vagrant_moses.images.p64 import ROTATION_TICKS
 
 SCP_SIGNATURE = b"SCP"
 SCP_TRACKS = 168

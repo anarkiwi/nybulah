@@ -201,7 +201,7 @@ def test_track_flux_slip_adds_one_cell():
 
 def test_tb_capture_is_timed_per_byte():
     rec = Record.load(HW / "s4-1571" / "ram-h36-0.npz")
-    from nybulah.analysis.capture import segments
+    from vagrant_moses.images.capture import segments
 
     image = DiskImage("c", {36: [Capture(segments(rec).bits, rec.density, framed=rec)]})
     rev = flux_disk(image).tracks[36].ref
@@ -231,7 +231,7 @@ def test_stream_with_index_is_index_aligned():
 
 
 def test_speed_map_times_each_byte():
-    from nybulah.analysis.gcr import encode
+    from vagrant_moses.images.gcr import encode
 
     data = np.random.default_rng(1).integers(0, 256, 5600, dtype=np.uint8)
     gcr = encode(data).ravel()

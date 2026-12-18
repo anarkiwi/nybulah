@@ -6,9 +6,10 @@ import datetime
 from dataclasses import dataclass
 
 import numpy as np
+from vagrant_moses.images import mfm
+from vagrant_moses.images.sector import SectorError
 
-from ..analysis import mfm
-from ..analysis.sector import SectorError
+from ..analysis.mfm import size_code
 
 MAGIC = b"IMD "
 EOF = 0x1A
@@ -205,7 +206,7 @@ def specs(track):
             int(track.c[i]),
             int(track.h[i]),
             int(track.r[i]),
-            mfm.size_code(track.sizes[i]),
+            size_code(track.sizes[i]),
             track.data[i],
             deleted=bool(track.deleted[i]),
             bad_data_crc=bool(track.error[i]),

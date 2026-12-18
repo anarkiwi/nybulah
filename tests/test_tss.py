@@ -4,9 +4,9 @@ import json
 
 import numpy as np
 import pytest
+from vagrant_moses.images.gcr import bits_per_revolution
 
 from nybulah import cli, streamprobe, tss
-from nybulah.analysis.gcr import bits_per_revolution
 from nybulah.monitor import drivecode
 from nybulah.nibbler import CODE_BASE, Capture, TrackError
 from nybulah.simdisk import Media, log_bytes, sync_track, true_syncs

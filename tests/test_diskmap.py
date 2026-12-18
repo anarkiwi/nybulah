@@ -4,6 +4,7 @@ import pathlib
 import numpy as np
 import pytest
 from test_survey import ERROR_TRACK, KILLER_HT, NOSYNC_HT, _nib_disk
+from vagrant_moses.images import write_g64, write_nib
 
 from nybulah import survey
 from nybulah.analysis import regions
@@ -23,7 +24,7 @@ from nybulah.analysis.diskmap import (
 )
 from nybulah.analysis.regions import ILLEGAL_ZEROS, parse
 from nybulah.analysis.synth import synthetic_disk
-from nybulah.formats import loads, to_g64, write_g64, write_nib
+from nybulah.formats import loads, to_g64
 from nybulah.nibbler import Capture
 
 DATA = pathlib.Path(__file__).parent / "data"

@@ -1,11 +1,11 @@
 import numpy as np
 import pytest
+from vagrant_moses.images import G64, G64Track
+from vagrant_moses.images.gcr import encode, runs_of_ones, to_bits, to_bytes
+from vagrant_moses.images.sector import SectorError, decode_track
 
 from nybulah import disk, rawdisk
-from nybulah.analysis.gcr import encode, runs_of_ones, to_bits, to_bytes
 from nybulah.analysis.regions import agreement, canonical
-from nybulah.analysis.sector import SectorError, decode_track
-from nybulah.formats import G64, G64Track
 from nybulah.formats.image import load, to_g64
 from nybulah.nibbler import TrackError
 

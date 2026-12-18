@@ -8,9 +8,15 @@ counter after ten ones; each eighth cell otherwise latches a byte and raises SO.
 import math
 
 import numpy as np
+from vagrant_moses.images.gcr import (
+    NOMINAL_RPM,
+    bit_rate,
+    bits_per_revolution,
+    encode_bits,
+    speed_zone,
+    to_bits,
+)
 
-from .analysis.gcr import NOMINAL_RPM, bit_rate, bits_per_revolution, speed_zone
-from .analysis.gcr import encode_bits, to_bits
 from .sim import IO_ACCESS_CYCLE, Drive1541, Drive1571, Drive1581
 from .simwd import INDEX_FRACTION
 from .simwd71 import W71_CMD, W71_VIOL, wd71_read, wd71_state, wd71_write

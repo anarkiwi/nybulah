@@ -10,10 +10,10 @@ import pathlib
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.g64 import G64, G64Track
+from vagrant_moses.images.gcr import bits_per_revolution, runs_of_ones
+from vagrant_moses.images.sector import SectorError, decode_track, sync_headers
 
-from ..analysis.gcr import bits_per_revolution, runs_of_ones
-from ..analysis.sector import SectorError, decode_track, sync_headers
-from .g64 import G64, G64Track
 from .image import (
     CAPTURE_PATTERN,
     best_revolution,

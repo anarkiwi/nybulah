@@ -9,13 +9,18 @@ import time
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.capture import _hidden, capture_bits, trailing_ones
+from vagrant_moses.images.gcr import (
+    SYNC_MIN_BITS,
+    bit_rate,
+    bits_per_revolution,
+    speed_zone,
+    to_bits,
+)
+from vagrant_moses.images.sector import header_tracks
 
 from . import passes, tss
 from . import stream as fmt
-from .analysis.capture import _hidden, capture_bits, trailing_ones
-from .analysis.gcr import SYNC_MIN_BITS, bit_rate, bits_per_revolution, speed_zone
-from .analysis.gcr import to_bits
-from .analysis.sector import header_tracks
 from .monitor import drivecode
 
 CPU_HZ = 1_000_000

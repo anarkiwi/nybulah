@@ -17,15 +17,23 @@ from dataclasses import dataclass
 
 import numpy as np
 from tqdm import tqdm
-
-from .analysis.cycle import TrackKind, lag_window
-from .analysis.gcr import (
+from vagrant_moses.images.cycle import TrackKind, lag_window
+from vagrant_moses.images.g64 import SIDE1
+from vagrant_moses.images.gcr import (
     bits_per_revolution,
     decode_bits,
     runs_of_ones,
     sectors_per_track,
     speed_zone,
 )
+from vagrant_moses.images.nib import write_nib
+from vagrant_moses.images.sector import (
+    DATA_ID,
+    HEADER_GCR_BYTES,
+    SectorError,
+    decode_track,
+)
+
 from .analysis.regions import (
     HEADER_BITS,
     ROTATION_CLASS,
@@ -37,13 +45,6 @@ from .analysis.regions import (
     parse,
     windows,
 )
-from .analysis.sector import (
-    DATA_ID,
-    HEADER_GCR_BYTES,
-    SectorError,
-    decode_track,
-)
-from .formats.g64 import SIDE1
 from .formats.image import (
     SIDE1_TRACK_BASE,
     DiskImage,
@@ -51,7 +52,6 @@ from .formats.image import (
     load_captures,
     loads,
 )
-from .formats.nib import write_nib
 
 SUFFIXES = {".nib", ".nbz", ".nb2", ".g64", ".g71", ".p64", ".scp"}
 NIB_KINDS = {"nib", "nbz", "nb2"}

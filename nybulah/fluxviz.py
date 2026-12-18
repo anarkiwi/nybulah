@@ -6,11 +6,11 @@
 import pathlib
 
 import numpy as np
+from vagrant_moses.images.g64 import SIDE1
+from vagrant_moses.images.p64 import divider
 
-from .analysis.flux import divider
 from .analysis.fluxview import interval_edges, standard_zone
 from .analysis.regions import ILLEGAL_ZEROS
-from .formats.g64 import SIDE1
 from .formats.image import track_name
 
 SHORT_CELL, LONG_CELL = "#2a78d6", "#eb6834"

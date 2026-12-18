@@ -5,16 +5,16 @@ import pathlib
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images import d81, mfm
 
-from .analysis import mfm
-from .formats import d81
+from .analysis.mfm import ST_CRC, ST_LOST, ST_RNF, decode_reads, plan_track
 from .formats.mfmcap import save_captures
 from .r1581 import MAX_CYL, ST_WP, TrackError
 
 CYLINDERS = d81.TRACKS
 SIDES = (0, 1)
 ARCHIVE_NAME = "captures-1581.npz"
-OK_MASK = mfm.ST_RNF | mfm.ST_CRC | mfm.ST_LOST
+OK_MASK = ST_RNF | ST_CRC | ST_LOST
 
 
 def _sides():
@@ -63,7 +63,7 @@ def _on_cylinder(drive, cyl):
 
 def _read_side(drive, cyl, retries):
     reads = drive.read_sectors(cyl, mfm.FIRST_SECTOR, mfm.SECTORS)
-    if all(status & mfm.ST_RNF for *_, status in reads):
+    if all(status & ST_RNF for *_, status in reads):
         _on_cylinder(drive, cyl)
     for _ in range(retries):
         bad = [i for i, (*_, st) in enumerate(reads) if st & OK_MASK]
@@ -80,7 +80,7 @@ def read_disk(drive, retries=2, archive=None, progress=True):
     for cyl, side in tqdm(_sides(), desc="read d81", unit="side", disable=not progress):
         drive.seek(cyl)
         drive.side(side)
-        track = mfm.decode_reads(_read_side(drive, cyl, retries), side)
+        track = decode_reads(_read_side(drive, cyl, retries), side)
         decodes[(cyl, mfm.head_side(side))] = [track]
         if archive is not None and drive.streaming:
             captures += [drive.read_track(), drive.read_ids(2 * mfm.SECTORS)]
@@ -93,9 +93,9 @@ def read_disk(drive, retries=2, archive=None, progress=True):
 
 def _write_side(drive, cyl, side, image):
     data, errors = _rows(image, cyl, side)
-    plan = mfm.plan_track(mfm.standard_layout(cyl, side, data, d81.pair_errors(errors)))
+    plan = plan_track(mfm.standard_layout(cyl, side, data, d81.pair_errors(errors)))
     status = drive.write_track(plan.image)
-    if status & (ST_WP | mfm.ST_LOST):
+    if status & (ST_WP | ST_LOST):
         raise TrackError(f"write track {cyl}/{side}: status ${status:02X}")
     for first, rows, deleted in write_runs(plan.writes):
         status, written = drive.write_sectors(cyl, first, rows, deleted)
@@ -130,7 +130,7 @@ def write_disk(drive, image, retries=2, progress=True):
         drive.seek(cyl)
         drive.side(side)
         plan = _write_side(drive, cyl, side, image)
-        got = mfm.decode_reads(_read_side(drive, cyl, retries), side)
+        got = decode_reads(_read_side(drive, cyl, retries), side)
         want = mfm.decode_track(plan.data, plan.mark)
         if not _same(got, want):
             bad.append((cyl, side))

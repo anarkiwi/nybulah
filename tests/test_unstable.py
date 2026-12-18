@@ -1,7 +1,7 @@
 import numpy as np
+from vagrant_moses.images.gcr import encode, to_bits
 
 from nybulah import passes, unstable
-from nybulah.analysis.gcr import encode, to_bits
 
 
 def gcr_with_noise(start, length, seed=4):
