@@ -62,7 +62,8 @@ def mfm_info(disk):
         reads = disk.tracks.get((cyl, head), [])
         _, errors = mfm.best_sectors(reads, cyl, side)
         best = max(tracks, key=lambda t: int(t.sectors["id_ok"].sum()))
-        flags = int(np.bitwise_or.reduce(best.sectors["flags"], initial=0))
+        flags = best.sectors["flags"]
+        flags = int(np.bitwise_or.reduce(flags, initial=0))  # pylint: disable=E1123
         rows.append(
             {
                 "cylinder": cyl,

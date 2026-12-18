@@ -333,15 +333,15 @@ def test_drive_vanishes(op):
     cbm, mon = session(True, timeout_us=2_000.0, slice_us=500.0)
     d = cbm.drive
     d.write(BASE, rand(200))
-    run_until, dies = d.run_until, []
+    run_until, dies = d.run_until_low, []
 
-    def dying(*args):
-        out = run_until(*args)
+    def dying(*args, **kw):
+        out = run_until(*args, **kw)
         if not dies and d.cycles >= cycle:
             dies.append(reset(d))
         return out
 
-    d.run_until = dying
+    d.run_until_low = dying
     cycle = d.cycles + 1500 * 4
     with pytest.raises(simx.XError) as e:
         if op == "read":
@@ -353,7 +353,7 @@ def test_drive_vanishes(op):
             mon.link.rx(3)
     assert dies and (0 < len(e.value.partial) < 200 or op == "write")
     assert not cbm.bus.host_lines
-    settled = max(cbm.now, d.now_us) + d.rise_us
+    settled = max(cbm.now, d.settled_us)
     assert not cbm.level(settled) & (IEC_SRQ | IEC_DATA)
 
 

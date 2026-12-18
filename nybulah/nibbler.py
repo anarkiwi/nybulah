@@ -288,7 +288,8 @@ class Capture:  # pylint: disable=too-many-instance-attributes
             return V1_ACCURACY
         syncs = self.syncs
         high = np.where(syncs.hi >= 0, syncs.hi - syncs.runs, 0)
-        return int(np.maximum(syncs.runs - syncs.lo, high).max(initial=0))
+        wide = np.maximum(syncs.runs - syncs.lo, high)
+        return int(wide.max(initial=0))  # pylint: disable=unexpected-keyword-arg
 
     @property
     def latched(self):

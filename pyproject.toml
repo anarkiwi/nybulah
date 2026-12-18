@@ -9,7 +9,7 @@ description = "Commodore 1541/1571 nibbler over OpenCBM without a parallel cable
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.12"
-dependencies = ["numpy>=1.26", "numba>=0.60", "tqdm>=4.66", "vagrant-moses[images]>=0.37.2"]
+dependencies = ["numpy>=1.26", "numba>=0.60", "tqdm>=4.66", "vagrant-moses[images]>=0.37.5"]
 
 [project.optional-dependencies]
 viz = ["matplotlib>=3.8", "pillow>=10.1"]

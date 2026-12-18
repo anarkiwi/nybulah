@@ -14,6 +14,7 @@ from collections import Counter
 from functools import cached_property
 
 import numpy as np
+from vagrant_moses.drive import WATCHED_MASK
 
 from .opencbm import IEC_CLOCK, IEC_DATA, OpenCBMError
 from .sim import PA_2MHZ, VIA1, Bus, HostGone, IdleDOSDrive, bits
@@ -35,7 +36,6 @@ XB_RECV_PERIOD = 52
 XB_SEND_PAIRS = ((1, 3), (5, 7), (0, 2), (4, 6))
 XB_RECV_PAIRS = ((5, 7), (4, 6), (1, 3), (0, 2))
 AVR_RISE, AVR_POLL, AVR_SYNC, AVR_FOUND = 16, 6, 1, 4
-WATCH = ("atn", "clk", "data", "srq")
 # drive cycles from a line change to the instruction boundary run_until stops at
 STOP_LAG = 8
 HOST_KEEP_US = 100.0
@@ -262,7 +262,7 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         self.vanish_at = None
         self.now, self.ordinal, self._go = 0.0, 0, False
         self.count = Counter()
-        self._events, self._calm = [], 0.0
+        self._events = []
 
     @property
     def cyc(self):
@@ -298,16 +298,12 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         for e in (t, t + self.drive.rise_us):
             bisect.insort(self._events, e)
 
-    def _settled(self):
-        """When the adapter's last change has settled on the bus."""
-        return self._events[-1] if self._events else 0.0
-
     def iec_poll(self):
         """Bus lines; a halted drive's clock catches up with the host's and on
         until the last changes, the host's and its own, have settled."""
         d = self.drive
         if d.halted:
-            self._advance(max(self.now, self._settled(), d.now_us + d.rise_us))
+            self._advance(max(self.now, d.settled_us))
         return super().iec_poll()
 
     def host_wait(self, seconds):
@@ -316,20 +312,21 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         self._advance(self.now)
 
     def _advance(self, t):
-        """Run the drive until its line changes up to t are on the wires."""
+        """Run the drive to just before t, its line changes up to t on the wires."""
         d = self.drive
         while d.now_us < t:
-            n = math.ceil((t - d.now_us) * d.hz * 1e-6)
             if d.halted:
-                d.run(n)
-            elif d.run_until(WATCH, n)[0] == "changed":
-                self._calm = d.now_us + d.rise_us
+                d.run(math.ceil((t - d.now_us) * d.hz * 1e-6))
+                continue
+            if d.run_until_low(WATCHED_MASK, until_us=t)[0] == "until":
+                return
 
     def _steady(self, at, end):
         """Time up to which the bus level from ``at`` holds (at most end), inf when
-        nothing can change it again: the drive runs to its next change."""
+        nothing can change it again: the drive runs to its next change, by cycle count,
+        as an ``until_us`` run can report a CIA serial edge instructions late."""
         d = self.drive
-        if at < self._calm:
+        if at < d.settled_us:
             return at
         i = bisect.bisect_right(self._events, at)
         host = self._events[i] if i < len(self._events) else math.inf
@@ -338,8 +335,7 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         bound = min(host, end)
         while d.now_us < bound and not d.halted:
             n = math.ceil((bound - d.now_us) * d.hz * 1e-6)
-            if d.run_until(WATCH, n)[0] == "changed":
-                self._calm = d.now_us + d.rise_us
+            if d.run_until_low(WATCHED_MASK, n)[0] == "changed":
                 return max(at, d.now_us - STOP_LAG * self.cyc)
         return host if d.halted else max(at, min(d.now_us, host))
 
@@ -376,7 +372,6 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
             raise HostGone("adapter vanished")
         d = self.drive
         self.now = max(self.now, d.now_us)
-        self._calm = max(self._calm, d.now_us + d.rise_us)
         self.now += sum(self.pause.pop(i, 0.0) for i in span)
         start = self.now
         grace = GRACE * self.timing.cyc

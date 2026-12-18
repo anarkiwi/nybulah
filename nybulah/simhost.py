@@ -199,8 +199,8 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
     def _wait(self, line, state):
         t = 0
         while True:
-            seen, n = self.bus.run_to(line, state, self.budget - t + 1)
-            if seen:
+            why, n = self.bus.wait(line, state, self.budget - t + 1)
+            if why == "reached":
                 return
             if not n:
                 raise SimTimeout("drive halted while host was waiting")
@@ -308,10 +308,8 @@ class SimMonitor:
         """Run a subroutine to its rts; return (A, X, Y)."""
         d = self.drive
         dos_call(d, addr)
-        start = end = d.cycles
-        end += self.budget + 1
-        while not d.halted and d.cycles < end:
-            d.run_until((), end - d.cycles)
+        start = d.cycles
+        d.run_until_low(0, self.budget + 1)
         if not d.halted:
             raise TimeoutError(f"jsr ${addr:04x} ran past {self.budget} cycles")
         self.calls.append((addr, start, d.cycles))
