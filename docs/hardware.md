@@ -388,7 +388,7 @@ the layout, gaps and IDs.
 
 Every read path now takes a byte within 41 cycles of its DRQ (`docs/protocol.md`,
 stream engine bounds). `tools/drqwait.py` reports each path's longest wait on
-`simwd` across spindle speeds (the stream paths 40, `readsec` 38; the paths
+vagrant-moses's WD across spindle speeds (the stream paths 40, `readsec` 38; the paths
 before the fix 57 and 46). After the fix, 40 captures per side lost no byte,
 both sides ending `$84` throughout: side 0's only bad field is sector 1's data
 re-framing at its false sync (40/40), side 1's sector 1's ID (24/40)
@@ -803,7 +803,7 @@ a DRQ is written within one poll pass and the write (40 cycles) whatever the
 image, 24 or more cycles before the WD takes the byte; Write Sector's feed is
 built the same way; a decode between a DRQ
 and its write would eat into that margin, and on hardware a thin margin sets
-Lost Data (`$84`). `simwd` measures that margin (`drq_slack`) and can make
+Lost Data (`$84`). vagrant-moses's WD measures that margin (`drq_slack`) and can make
 the WD take each byte early (`drq_lead`); the tests run Write Track and Write
 Sector with the WD taking bytes 24 cycles early.
 
@@ -813,7 +813,7 @@ three `delay40` after `$D0`. nybulah issues every command and force interrupt
 through `WDISSUE` (`drive/mfm.inc`): the first status read comes 5 n + 5 = 65
 cycles after the write (n = 12 loop passes), past both validity delays, so a
 busy bit that reads clear there means the command has ended; no command follows
-a force interrupt sooner. The simulator (`simwd`) returns the register as it was
+a force interrupt sooner. The simulator (vagrant-moses's WD, `Drive.wd`) returns the register as it was
 before a command write until each delay has passed and counts such reads in
 `early`; every 1581 drive-code test asserts none.
 

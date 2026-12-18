@@ -82,8 +82,8 @@ docker build --target test -t nybulah:test .
 docker run --rm -v "$PWD:/app" -w /app nybulah:test python -m pytest -n auto
 ```
 
-Drive code is ca65 assembly in `drive/`, run in tests on a compiled drive
-simulator (`nybulah.simfast`; `NYBULAH_SIM=jennings` selects the reference model)
+Drive code is ca65 assembly in `drive/`, run in tests on
+[vagrant-moses](https://github.com/anarkiwi/vagrant-moses) native drives (`nybulah.sim`)
 and on VICE's drive emulation (`--target test-vice`, `pytest -m vice`;
 [vice.md](docs/vice.md)).
 

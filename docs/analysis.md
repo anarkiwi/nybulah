@@ -248,7 +248,7 @@ edit v1.3), and the 1581 DOS 318045-01 sources `mrout.src` (`fmtrk`),
 `mark` flags A1*/C2* bytes written without a clock. Read Track output carries
 no `mark`. The WD resynchronises on every A1*/C2*, so the first sync byte may
 come out misframed. `read_track_view` gives the bytes and end cells Read Track
-delivers for a revolution of media (`simwd` follows it): a byte per 16 cells,
+delivers for a revolution of media (vagrant-moses's WD follows it): a byte per 16 cells,
 the count restarting at every $4489/$5224 sync word at any cell phase; a sync
 `SYNC_BYTE_CELLS` (7) or more cells after the last restart delivers the data
 bits at the old phase, so in phase the C2 pattern across $00 A1* reads $14

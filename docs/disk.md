@@ -29,7 +29,7 @@ verified.
 | Passes | `nybulah.passes` | Host model of the capture passes: sample windows, anchors, merge |
 | Disk | `nybulah.disk` | Track jobs: decodes with `vagrant_moses.images`, formats tracks, verifies |
 | Raw disk | `nybulah.rawdisk` | Raw track jobs: captures to G64, fits raw tracks to the drive, writes and verifies them |
-| Simulator | `nybulah.sim`, `simdisk`, `simfast`, `simhost` | jennings drive model with media, stepper, VIA2 and WD1770 index; its compiled mirror; host stand-ins |
+| Simulator | `nybulah.sim`, `simdisk`, `simhost`, `simx`, `simsrq` | vagrant-moses native drives in their DOS idle state; media and trace helpers; host and adapter stand-ins |
 
 ## Drive routines
 

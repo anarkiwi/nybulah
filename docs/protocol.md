@@ -917,7 +917,7 @@ is ready before the Write Track command goes out (the WD gives up unless it is
 written within three of its byte clocks). Read loops read the data register within
 one poll plus 11 cycles; a poll that sees timer B bit 15 change reads the status
 again before taking the new phase or counting a wrap (`TBLOOP`), so no byte waits
-past the WD's window (`tools/drqwait.py` measures each read path on `simwd`).
+past the WD's window (`tools/drqwait.py` measures each read path on vagrant-moses's WD).
 
 Times (index edges, the first byte of Read Address, Restore) count timer B wraps
 from timer B itself: each wait polls the high byte, and bit 15 rising is a wrap. A
@@ -941,7 +941,7 @@ command is matched on its top four bits, so `$E8` is Read Track with h set
 (`drive/iec/wd1770.c:119,137`); BUSY rises 24 us after the write and MO with it
 (`wd1770.c:230-250`); bytes start at the first index edge after the command and stop
 at the next (`wd1770.c:638-672`). VICE delivers the media bytes on the byte grid;
-`simwd` delivers `mfm.read_track_view`: a byte per 16 cells, the count restarting at
+vagrant-moses's WD delivers `mfm.read_track_view`: a byte per 16 cells, the count restarting at
 every A1/C2 sync word at any cell phase, at cell-accurate times. Its 8520 loads a written SDR byte two cycles
 later, flags it two cycles after the eighth CNT fall and chains a byte written
 during a transfer with no gap (`core/ciacore.c:914-929,1736-1790`); it never drops
