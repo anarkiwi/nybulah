@@ -2,9 +2,8 @@ import numpy as np
 import pytest
 from vagrant_moses.images import D64, d64_to_g64
 
-from nybulah import simfast
 from nybulah.nibbler import Nibbler
-from nybulah.simdisk import Media, disk_drive
+from nybulah.sim import make
 from nybulah.simhost import SimMonitor
 
 
@@ -16,7 +15,7 @@ def random_d64(seed=1, tracks=35):
 
 def rig(model="1541", media=None, **kw):
     """(drive, nibbler) over a SimMonitor, delays shortened for simulation."""
-    drive = disk_drive(model, media if media is not None else Media(), **kw)
+    drive = make(model, media, **kw)
     nib = Nibbler(
         SimMonitor(drive),
         model,
@@ -26,12 +25,6 @@ def rig(model="1541", media=None, **kw):
         sleep=lambda s: None,
     )
     return drive, nib.open()
-
-
-@pytest.fixture(name="compiled_simulator", scope="session", autouse=True)
-def compiled_simulator_fixture():
-    """Compile the drive simulator before any test times a bus wait."""
-    simfast.warm()
 
 
 @pytest.fixture(name="image", scope="session")
