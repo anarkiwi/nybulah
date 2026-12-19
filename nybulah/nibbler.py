@@ -545,7 +545,8 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         self._overlay, self._sensing = overlay, False
 
     def open(self):
-        """Load the routines and set up VIA state; saves everything close restores."""
+        """Load the routines, set up VIA state and a 1571's 1 MHz clock; saves what
+        close restores, but DOS's clock is the monitor's stop's to restore."""
         mon = self.mon
         self._overlay = None
         if self.streaming:
@@ -557,8 +558,13 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         self._saved.append((PCR2, mon.read(PCR2, 1)))
         if self.model == "1571":
             pa = mon.read(VIA1PA, 1)
+            slow = bytes([pa[0] & ~PA_2MHZ & 0xFF])
+            if hasattr(getattr(mon, "link", None), "set_fast"):
+                mon.set_fast(False)
+                pa = slow
+            else:
+                mon.write(VIA1PA, slow)
             self._saved.append((VIA1PA, pa))
-            mon.write(VIA1PA, bytes([pa[0] & ~PA_2MHZ & 0xFF]))
         acr = mon.read(ACR1, 1)[0]
         mon.write(ACR1, bytes([acr & ~ACR_T2_PULSE & 0xFF]))
         mon.write(T2CL, b"\xff\xff")
