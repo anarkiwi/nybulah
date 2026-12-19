@@ -109,3 +109,13 @@ track 00 sensor and homing plan), `streamprobe` (one streamed track),
 `ramcheck` (RAM captures against a stream), `ramtest` (drive RAM march and link
 transfer test), `ramprobe` and `bench`
 ([hardware.md](hardware.md)). `nybulah <command> --help` lists the options.
+
+## Drive code export
+
+`nybulah drivecode --out DIR` writes the drive programs another host needs to
+run the burst X monitor (1541), the SRQ monitors (1571, 1581), the 1571 clock
+switch and the SRQ streams with their head and motor helpers, and a
+`manifest.json`. Each manifest entry gives the file, its SHA-256, size, model,
+transport, clocks (MHz), purpose (`monitor`, `clock`, `prep`, `stream`), load
+and entry addresses, the routines a J may call (`entries`), the drive address
+of each file segment (`segments`) and of each parameter byte (`params`).

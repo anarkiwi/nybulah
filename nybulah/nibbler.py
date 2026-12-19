@@ -27,6 +27,7 @@ CPU_HZ = 1_000_000
 CODE_BASE, CODE_SIZE = 0x0300, 0x0200
 PREP, READ = CODE_BASE, CODE_BASE + 3
 ZP, ZP_PARAMS, ZP_SIZE = 0x60, 17, 34
+PARAMS = tuple("pbset side steps stepms settle mode npages kind alen".split())
 RESULT = {"status": 17, "endpg": 18, "endy": 19, "tfirst": 20, "tlast": 22}
 RESULT |= {"idx1": 24, "idx2": 26, "count": 28, "wdst": 33}
 RESULT_V1 = {"status": 9, "endpg": 12, "endy": 13, "tfirst": 14, "tlast": 16}
@@ -607,10 +608,8 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         self.close()
 
     def _params(self, anchor=b"", **kw):
-        names = ("pbset", "side", "steps", "stepms", "settle", "mode", "npages")
-        names += ("kind", "alen")
         values = {"stepms": self.stepms, "settle": self.settle_ms} | kw
-        block = bytes(values.get(n, 0) & 0xFF for n in names)
+        block = bytes(values.get(n, 0) & 0xFF for n in PARAMS)
         block += bytes(anchor).ljust(passes.ANCHOR_MAX, b"\0")
         assert len(block) == ZP_PARAMS
         self.mon.write(ZP, block)

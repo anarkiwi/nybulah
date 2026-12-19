@@ -2,7 +2,8 @@
 
 import argparse
 
-from . import bench, bus, diskcmd, homeprobe, hwcheck, pattern, ramcheck, ramprobe
+from . import bench, bus, dcexport, diskcmd, homeprobe, hwcheck, pattern, ramcheck
+from . import ramprobe
 from . import ramtest, streamprobe, syncprobe
 from .imagecmd import Assemble, Convert, Flux, Info, Map, Patch
 from .survey import Survey
@@ -21,6 +22,7 @@ COMMANDS = {
     "syncprobe": syncprobe,
     "read": diskcmd.READ,
     "write": diskcmd.WRITE,
+    "drivecode": dcexport,
 }
 
 COMMANDS.update(convert=Convert, info=Info, map=Map, survey=Survey, flux=Flux)

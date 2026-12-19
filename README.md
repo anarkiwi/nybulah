@@ -57,6 +57,7 @@ nybulah convert disk.nbz disk.g64               # to .g64, .g71, .d64 or .p64
 nybulah map disk.nib -o disk.html               # disk map: .png, .apng, .svg/.html
 nybulah flux disk.scp -o disk.html              # flux view: .png, .apng, .html
 nybulah survey CORPUS --out survey/             # corpus statistics and thresholds
+nybulah drivecode --out dc/                     # drive programs and manifest.json for other hosts
 ```
 
 `nybulah <command> --help` lists the options.
