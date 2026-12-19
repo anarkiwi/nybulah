@@ -13,6 +13,14 @@ Sources: drive side `drive/proto_x.inc` (assembled into `monitor_s3.bin`),
 reference model `nybulah/simx.py`, host helper `nybulah/fastx.py`; adapter
 side `xum1541/x.c` and the plugin's `opencbm_plugin_x[2]_read_n/_write_n`.
 
+In the co-simulation the adapter's burst loops (burst X, SRQ and the stream,
+each with its go and SYNC header) run as vagrant-moses host programs
+(`nybulah/adapterprog.py`): one table per byte in whole adapter clocks from
+the SYNC detection, so a crystal error is a clock rate, a fault a flipped
+byte bit and a SYNC slice a bounded wait looped from Python. Samples and
+line changes never precede the detection. `tests/adapterref.py` steps the
+same loops poll by poll as the reference they are tested against.
+
 ## Lines and idle state
 
 | Line | Idle | Use |

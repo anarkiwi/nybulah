@@ -1,9 +1,9 @@
 """Timed co-simulation of X (drive/proto_x.inc) and burst X (proto_xb.inc) with xum1541.
 
-Times in us on a native drive's timed wires: the adapter's line changes go on them at
-their times and it samples them with ``lines_at``. SimX mirrors the firmware's go, SYNC
-detection and pair timing (the burst model in its integer clocks); `python -m
-nybulah.simx` prints the timing tables.
+Times in us on a native drive's timed wires: the X adapter's line changes go on them at
+their times and it samples them with ``lines_at``; burst X runs as host programs
+(adapterprog) in the firmware's integer clocks. `python -m nybulah.simx` prints the
+timing tables.
 """
 
 import argparse
@@ -14,10 +14,13 @@ from collections import Counter
 from functools import cached_property
 
 import numpy as np
+from vagrant_moses import hostprog as hp
 from vagrant_moses.drive import WATCHED_MASK
+from vagrant_moses.iec import LINES
 
-from .opencbm import IEC_CLOCK, IEC_DATA, OpenCBMError
-from .sim import PA_2MHZ, VIA1, Bus, HostGone, IdleDOSDrive, bits
+from . import adapterprog as prog
+from .opencbm import IEC_CLOCK, IEC_DATA, IEC_SRQ, OpenCBMError
+from .sim import IEC_LOW, PA_2MHZ, VIA1, Bus, HostGone, IdleDOSDrive, bits
 from .sim import make as make_drive
 from .simhost import SimCBM
 
@@ -36,10 +39,12 @@ XB_RECV_PERIOD = 52
 XB_SEND_PAIRS = ((1, 3), (5, 7), (0, 2), (4, 6))
 XB_RECV_PAIRS = ((5, 7), (4, 6), (1, 3), (0, 2))
 AVR_RISE, AVR_POLL, AVR_SYNC, AVR_FOUND = 16, 6, 1, 4
+FOUND_AT = AVR_FOUND + 2  # clocks from SYNC detection to go released
 # drive cycles from a line change to the instruction boundary run_until stops at
 STOP_LAG = 8
 HOST_KEEP_US = 100.0
 DRIVE_KW = ("read_jitter", "disk", "halftrack", "expansion", "wd")
+SRQ_LINE = LINES["srq"]
 
 
 class XError(OpenCBMError):
@@ -242,9 +247,9 @@ class BurstTiming:
 class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
     """SimCBM plus the xum1541 X model (x_*, x2_* at 2 MHz) and burst X (xb_*, xb2_*).
 
-    skew shifts adapter offsets; ppm scales burst offsets (adapter clock error); faults:
-    byte ordinal -> (pair, line) flipped; pause: byte ordinal -> stall (us) before go;
-    vanish_at: byte ordinal. firmware < 10 lacks burst X.
+    skew shifts adapter offsets; ppm, the adapter's clock error, its burst clocks; faults:
+    byte ordinal -> (pair, line) flipped; pause: byte ordinal -> wait (us) before go;
+    vanish_at: byte ordinal; stall: (write byte ordinal, line changes) then the adapter stops.
     """
 
     def __init__(  # pylint: disable=too-many-arguments
@@ -259,7 +264,7 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         if kw:
             raise TypeError(f"unexpected {sorted(kw)}")
         self.skew, self.ppm, self.faults, self.pause = 0.0, 0.0, {}, {}
-        self.vanish_at = None
+        self.vanish_at = self.stall = None
         self.now, self.ordinal, self._go = 0.0, 0, False
         self.count = Counter()
         self._events = []
@@ -457,96 +462,162 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
 
     s3_read, s3_write = x_read, x_write
 
-    def _clock(self, t, clocks):
-        """Time of an adapter offset from the detection at t."""
-        return t + clocks * (1 + self.ppm * 1e-6) / 16 + self.skew
-
     def _burst_timing(self, f):
         return BurstTiming(f or round(16 * self.timing.cyc), via=self.timing.via)
 
-    def _read_bursts(self, size, burst, go=IEC_DATA, line=IEC_CLOCK):
-        """Drive -> host transfer in bursts: burst(t, n, first, out) appends the n
-        bytes timed from the detection t to out and returns its last sample time."""
-        out = bytearray()
-        while len(out) < size:
-            n, first = min(XB_BURST, size - len(out)), self.ordinal
-            try:
-                t = self._sync(n, go, line)
-            except (XTimeout, HostGone) as e:
-                raise self._fail(e, out)
-            self.drive_host(0, t + (AVR_FOUND + 2) / 16)
-            self._go = False
-            self.count["bursts"] += 1
-            self.now = burst(t, n, first, out) + self.timing.turn
-        return bytes(out)
+    def _run(self, ops, n, data=None, **kw):
+        """``run_host`` on the drive, the bus told the lines and SRQ rises it left (a
+        first call starts from the host's lines at the drive's now, not at its origin).
+        """
+        if "after" in kw:
+            before = kw["after"].releases[SRQ_LINE]
+        else:
+            held = bool(self.bus.host_lines & IEC_SRQ)
+            before = int(self.drive.host_lines["srq"]) - held
+        r = self.drive.run_host(ops, n, data, **kw)
+        self.bus.hosted(r.host_low, r.releases[SRQ_LINE] - before)
+        return r
 
-    def _write_bursts(self, data, changes):
-        """Host -> drive transfer in bursts: changes(t, burst, first) gives the
-        (time, lines) writes from the detection t."""
-        data = bytes(data)
-        for j in range(0, len(data), XB_BURST):
-            burst, first = data[j : j + XB_BURST], self.ordinal
-            try:
-                if not self.out_ready(len(burst), *out_banks(len(burst))):
-                    self.now += self.timing.timeout
-                    raise XTimeout("OUT endpoint never ready")
-                t = self._sync(len(burst))
-            except (XTimeout, HostGone) as e:
-                raise self._fail(e, data[:j])
-            self.count["bursts"] += 1
-            at = t
-            for at, lines in changes(t, burst, first):
-                self.drive_host(lines, at)
-            self._go = False
-            self.now = at + self.timing.turn
-        self._advance(self.now)
+    def _go_sync(self, n, go, line, found, data=None):
+        """Assert go, wait for SYNC (line released, then asserted) and run found, as
+        host programs retracting go on slices: (result, clock, run_host options)."""
+        if self.gap:
+            self.idle(self.gap)
+        span = range(self.ordinal, self.ordinal + n)
+        if self.vanish_at in span:
+            self.vanish_at = None
+            raise HostGone("adapter vanished")
+        start = max(self.now, self.drive.now_us)
+        start += sum(self.pause.pop(i, 0.0) for i in span)
+        clk = prog.Clock(start, prog.clock_hz(self.ppm))
+        kw = {"sync": prog.clocks(self.timing.sync), "clock_hz": clk.hz}
+        poll, part = prog.clocks(self.timing.poll), prog.clocks(self.timing.slice)
+        grace = prog.clocks(GRACE * self.timing.cyc)
+        g, w = IEC_LOW[go], IEC_LOW[line]
+        head = [
+            (hp.OUT, g, (prog.CLK | prog.DATA | prog.SRQ) & ~g),
+            hp.wait(w, 0, 0, poll, part // poll + 1),
+            hp.wait(w, w, 0, poll, part // poll + 1, cont=True),
+        ]
+        retract = [
+            (hp.AT, part),
+            (hp.OUT, 0, g),
+            hp.wait(w, w, part, poll, grace // poll + 1),
+        ]
+        r = self._run(head + found, 1, data, at_us=start, **kw)
+        slices = 0
+        while r.why == "timeout":
+            self.count["retracts"] += 1
+            r = self._run(retract + found, 1, data, after=r, **kw)
+            if r.why != "timeout":
+                break
+            slices += 1
+            self.now = clk.us(slices * (part + grace))
+            if self.now - start > self.timing.timeout:
+                self._advance(self.now)
+                raise XTimeout("no SYNC from drive")
+            again = [(hp.AT, part + grace), (hp.MARK, 0, 1)]
+            r = self._run(again + head + found, 1, data, after=r, **kw)
+        self._ended(r, "done", "match")
+        self._go = False
+        self.ordinal += n
+        self.count["bursts"] += 1
+        return r, clk, kw
+
+    @staticmethod
+    def _ended(r, *expected):
+        """r, or XError when its program stopped otherwise."""
+        if r.why not in expected:
+            raise XError(f"host program stopped: {r.why}")
+        return r
+
+    @staticmethod
+    def _found(go):
+        """Rows releasing go after the SYNC detection."""
+        return [(hp.AT, FOUND_AT), (hp.OUT, 0, IEC_LOW[go])]
 
     def xb_read(self, size, f=None):
         """Drive -> host burst transfer of size bytes (f defaults to the timing's
         drive clock, as x_read does)."""
-        bt = self._burst_timing(f)
-
-        def burst(t, n, first, out):
-            at = t
-            for i in range(n):
-                samples = []
-                for k, off in enumerate(bt.sample):
-                    at = self._clock(t, off + i * bt.send_period) - bt.sync / 16
-                    samples.append(self._sample_at(at) ^ self._flip(k, first + i))
-                out.append(decode(samples, XB_SEND_PAIRS))
-            return at
-
-        return self._read_bursts(size, burst)
-
-    def _xb_changes(self, bt, burst, first):
-        """(clock, lines) of a host -> drive burst: P0 at detection, P1..P3, the next
-        byte's P0 and, after the last byte, the release."""
-        pairs = [
-            [
-                v ^ self._flip(k, first + i)
-                for k, v in enumerate(encode(b, XB_RECV_PAIRS))
-            ]
-            for i, b in enumerate(burst)
-        ]
-        out = [(bt.change[0], pairs[0][0])]
-        for i, p in enumerate(pairs):
-            base = i * bt.recv_period
-            out += [(base + bt.change[k], p[k]) for k in (1, 2, 3)]
-            more = i + 1 < len(pairs)
-            out.append(
-                (base + bt.change[4 if more else 5], pairs[i + 1][0] if more else 0)
+        bt, skew = self._burst_timing(f), prog.clocks(self.skew)
+        body = []
+        for off, (d, c) in zip(bt.sample, XB_SEND_PAIRS):
+            at = max(FOUND_AT, off + skew)
+            body += [(hp.AT, at), (hp.GET, prog.DATA, d), (hp.GET, prog.CLK, c)]
+        body.append((hp.MARK, bt.send_period, 0))
+        out = bytearray()
+        while len(out) < size:
+            n, first = min(XB_BURST, size - len(out)), self.ordinal
+            try:
+                r, clk, kw = self._go_sync(
+                    n, IEC_DATA, IEC_CLOCK, self._found(IEC_DATA)
+                )
+            except (XTimeout, HostGone) as e:
+                raise self._fail(e, out)
+            r = self._ended(self._run(body, n, after=r, **kw), "done")
+            out += bytes(
+                b ^ prog.flips(self.faults, first + i, XB_SEND_PAIRS)
+                for i, b in enumerate(r.data)
             )
-        return out
+            self.now = clk.us(r.state.h - kw["sync"]) + self.timing.turn
+        return bytes(out)
+
+    def _write_program(self, data, sched, carried):
+        """Host -> drive transfer in bursts of the write schedule sched; carried[k] are
+        the byte bits pair k carries (DATA, CLK) for faults."""
+        data = bytes(data)
+        for j in range(0, len(data), XB_BURST):
+            burst, first = data[j : j + XB_BURST], self.ordinal
+            burst = bytes(
+                b ^ prog.flips(self.faults, first + i, carried, strict=True)
+                for i, b in enumerate(burst)
+            )
+            head, body, tail = sched.frames(burst)
+            try:
+                if not self.out_ready(len(burst), *out_banks(len(burst))):
+                    self.now += self.timing.timeout
+                    raise XTimeout("OUT endpoint never ready")
+                r, clk, kw = self._go_sync(
+                    len(burst), IEC_DATA, IEC_CLOCK, sched.head, head
+                )
+            except (XTimeout, HostGone) as e:
+                raise self._fail(e, data[:j])
+            if body:
+                cut = self._cut_at(first, len(burst))
+                r = self._run(sched.body, len(body), body, after=r, cut=cut, **kw)
+            if self._ended(r, "done", "cut").why == "done":
+                r = self._ended(self._run(sched.tail, 1, tail, after=r, **kw), "done")
+            self.now = clk.us(r.state.h) + self.timing.turn
+        self._advance(self.now)
+
+    def _cut_at(self, first, n):
+        """run_host's cut for the body frames of an n-byte write burst from byte first:
+        the stall (byte ordinal, outputs into its frame), once, if it falls there."""
+        if not self.stall or not 1 <= self.stall[0] - first < n:
+            return None
+        (ordinal, outputs), self.stall = self.stall, None
+        return ordinal - first - 1, outputs
 
     def xb_write(self, data, f=None):
         """Host -> drive burst transfer."""
-        bt = self._burst_timing(f)
-        self._write_bursts(
-            data,
-            lambda t, burst, first: [
-                (self._clock(t, c), v) for c, v in self._xb_changes(bt, burst, first)
-            ],
+        bt, skew = self._burst_timing(f), prog.clocks(self.skew)
+        period, ch = bt.recv_period, bt.change
+
+        def pair(at, k):
+            d, c = XB_RECV_PAIRS[k]
+            return (
+                (at + skew, prog.put(prog.DATA, d)),
+                (at + skew, prog.put(prog.CLK, c)),
+            )
+
+        rest = pair(ch[1], 1) + pair(ch[2], 2) + pair(ch[3], 3)
+        sched = prog.Schedule(
+            period,
+            pair(ch[4] - period, 0) + rest,
+            ((ch[5] - period + skew, (hp.OUT, 0, prog.DATA | prog.CLK)),),
+            pair(ch[0], 0) + rest,
         )
+        self._write_program(data, sched, XB_RECV_PAIRS)
 
     def xb2_read(self, size):
         """Burst read timed for a 1571 at 2 MHz."""

@@ -209,6 +209,13 @@ class Bus:
             for p in self.peers:
                 p.srq_rise()
 
+    def hosted(self, low, srq_rises=0):
+        """Take the lines a host program left held (a vm mask) and its SRQ releases."""
+        self._host = LOW_IEC[low & IEC_LOW[IEC_ALL]]
+        for _ in range(srq_rises):
+            for p in self.peers:
+                p.srq_rise()
+
     def peer_lines(self):
         """IEC bits the DOS-level peers assert."""
         out = 0

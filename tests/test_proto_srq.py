@@ -313,14 +313,11 @@ def test_host_vanishes_drive_times_out(op):
 
 
 @pytest.mark.parametrize("fast", CLOCKS)
-def test_host_stops_mid_burst_drive_leaves(fast, monkeypatch):
+def test_host_stops_mid_burst_drive_leaves(fast):
     cbm, mon = session(fast)
-    full = SrqTiming.changes
-    monkeypatch.setattr(
-        SrqTiming, "changes", lambda self, b, flip: full(self, b, flip)[:99]
-    )
     mon.link.send(b"W" + struct.pack("<HH", BASE, 64))
     t0 = cbm.drive.cycles
+    cbm.stall = (cbm.ordinal + 6, 4)  # byte 6: bit 0 sent, SRQ held for bit 1
     mon.link.tx(bytes(64))
     cbm.drive_host(0, cbm.now)  # adapter loses power mid-byte
     cbm.settle()
@@ -333,7 +330,7 @@ def test_drive_vanishes(op):
     cbm, mon = session(True, timeout_us=2_000.0, slice_us=500.0)
     d = cbm.drive
     d.write(BASE, rand(200))
-    run_until, dies = d.run_until_low, []
+    run_until, run_host, dies = d.run_until_low, d.run_host, []
 
     def dying(*args, **kw):
         out = run_until(*args, **kw)
@@ -341,7 +338,17 @@ def test_drive_vanishes(op):
             dies.append(reset(d))
         return out
 
-    d.run_until_low = dying
+    def dying_host(ops, n, data=None, **kw):
+        if dies:
+            return run_host(ops, n, data, **kw)
+        r = run_host(ops, n, data, limit=max(1, cycle - d.cycles), **kw)
+        if r.why != "limit":
+            return r
+        dies.append(reset(d))
+        rest = {k: v for k, v in kw.items() if k not in ("after", "at_us")}
+        return run_host(ops, n, data, resume=r, **rest)
+
+    d.run_until_low, d.run_host = dying, dying_host
     cycle = d.cycles + 1500 * 4
     with pytest.raises(simx.XError) as e:
         if op == "read":
@@ -382,4 +389,3 @@ def test_timing_report(capsys):
     assert SrqTiming(16).sample[0] == 37 and SrqTiming(16).start == 541
     assert (SrqTiming(16).bit, SrqTiming(16).low) == (83, 33)
     assert min(r["margin_200ppm_us"]) > 0.3
-    assert not simsrq.SrqTiming().changes(b"")
