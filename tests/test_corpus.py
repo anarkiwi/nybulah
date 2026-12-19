@@ -6,8 +6,8 @@ import zipfile
 
 import pytest
 from tqdm import tqdm
+from vagrant_moses.images.cycle import TrackKind, header_period, lag_window
 
-from nybulah.analysis.cycle import TrackKind, header_period, lag_window
 from nybulah.formats import loads
 from nybulah.formats.image import revolution
 

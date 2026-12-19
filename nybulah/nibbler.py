@@ -9,13 +9,18 @@ import time
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.capture import hidden_syncs, capture_bits, trailing_ones
+from vagrant_moses.images.gcr import (
+    SYNC_MIN_BITS,
+    bit_rate,
+    bits_per_revolution,
+    speed_zone,
+    to_bits,
+)
+from vagrant_moses.images.sector import header_tracks
 
 from . import passes, tss
 from . import stream as fmt
-from .analysis.capture import _hidden, capture_bits, trailing_ones
-from .analysis.gcr import SYNC_MIN_BITS, bit_rate, bits_per_revolution, speed_zone
-from .analysis.gcr import to_bits
-from .analysis.sector import header_tracks
 from .monitor import drivecode
 
 CPU_HZ = 1_000_000
@@ -86,12 +91,6 @@ class TrackError(IOError):
     """The drive refused or could not complete a track operation."""
 
 
-def t2_value(lo, hi):
-    """Timer 2 at the low byte read, from a low/high pair read T2_HI_DELAY apart."""
-    lo, hi = np.asarray(lo, np.int64), np.asarray(hi, np.int64)
-    return ((hi + (lo < T2_HI_DELAY)) & 0xFF) << 8 | lo
-
-
 def unwrap(earlier, later, expected):
     """Cycles from T2 reading earlier to later, the 16-bit wrap chosen nearest expected."""
     d = (int(earlier) - int(later)) & 0xFFFF
@@ -111,8 +110,9 @@ def stored(result):
 def _u8(value):
     if value is None:
         return None
-    raw = value if isinstance(value, bytes) else np.asarray(value, np.uint8)
-    return np.frombuffer(bytes(raw), np.uint8)
+    if isinstance(value, bytes):
+        return np.frombuffer(value, np.uint8)
+    return np.array(value, np.uint8).ravel()
 
 
 @dataclasses.dataclass
@@ -166,7 +166,7 @@ class Capture:  # pylint: disable=too-many-instance-attributes
             return None
         keep = self.positions < self.valid_bytes
         pos = self.positions[keep]
-        _, _, extra = _hidden(to_bits(self.data), pos, self.sync_bits[keep])
+        _, _, extra = hidden_syncs(to_bits(self.data), pos, self.sync_bits[keep])
         before = np.minimum(self.parsed.index_syncs, len(pos))
         cum = np.concatenate(([0], np.cumsum(extra)))
         return 8 * self.index + cum[before]
@@ -181,7 +181,8 @@ class Capture:  # pylint: disable=too-many-instance-attributes
         idx, rev = self.parsed.index, self.revolution_bytes()
         anchored = len(idx) > 0 and len(rec.index) > 0
         base = int(idx[0] - rec.index[0]) if anchored else 0
-        return base, count, (est, lo, hi), cell, anchored, rev
+        late = int(rec.index_late()[0]) if anchored else 0
+        return base, count, (est, lo, hi), cell, anchored, rev, late
 
     @property
     def stream_status(self):
@@ -287,7 +288,8 @@ class Capture:  # pylint: disable=too-many-instance-attributes
             return V1_ACCURACY
         syncs = self.syncs
         high = np.where(syncs.hi >= 0, syncs.hi - syncs.runs, 0)
-        return int(np.maximum(syncs.runs - syncs.lo, high).max(initial=0))
+        wide = np.maximum(syncs.runs - syncs.lo, high)
+        return int(wide.max(initial=0))  # pylint: disable=unexpected-keyword-arg
 
     @property
     def latched(self):
@@ -347,17 +349,14 @@ class Capture:  # pylint: disable=too-many-instance-attributes
             return None
         if self.version >= 2 and self.syncs.byte_cycles:
             return self.syncs.byte_cycles
-        if self.start == "sync" or not self.data.size:
+        if not _end_stamped(self):
             return None
-        t0 = self.t2("idx2" if self.start == "index" else "tfirst")
-        hidden = float(np.sum(self.hidden)) * self.cell_cycles
-        expected = len(self.data) * CELLS_PER_BYTE * self.cell_cycles + hidden
-        return (unwrap(t0, self.t2("tlast"), expected) - hidden) / len(self.data)
+        return _end_byte_cycles(self, float(np.sum(self.hidden)) * self.cell_cycles)
 
     def t2(self, key):
         """Timer 2 value at a result block's lo/hi pair (``tfirst``, ``tlast``, ``idx1``...)."""
         off = (RESULT if self.version >= 2 else RESULT_V1)[key]
-        return t2_value(self.result[off], self.result[off + 1])
+        return tss.t2_value(self.result[off], self.result[off + 1], T2_HI_DELAY)
 
     @property
     def overrun_risk(self):
@@ -421,7 +420,7 @@ def v1_syncs(cap):
         - V1_RELEASE_TO_T2
         - (gaps**2).sum() / (2 * gaps.sum())
     )
-    byte = _v1_byte_cycles(cap, cycles)
+    byte = _end_byte_cycles(cap, float(np.sum(cycles))) if _end_stamped(cap) else None
     cell = byte / CELLS_PER_BYTE if byte else cap.cell_cycles
     runs = np.maximum(np.round(cycles / cell).astype(np.int64), 1) + SYNC_MIN_BITS - 1
     valid = len(cap.data)
@@ -439,14 +438,17 @@ def v1_syncs(cap):
     )
 
 
-def _v1_byte_cycles(cap, sync_cycles):
-    if cap.start == "sync" or not cap.data.size:
-        return None
+def _end_stamped(cap):
+    """Whether T2 stamps bound the BITS bytes: not sync-started, and not empty."""
+    return cap.start != "sync" and cap.data.size > 0
+
+
+def _end_byte_cycles(cap, skipped):
+    """Mean CPU cycles per BITS byte between the first and last T2 stamps, less
+    ``skipped`` cycles of sync that latched no byte."""
     t0 = cap.t2("idx2" if cap.start == "index" else "tfirst")
-    t1 = cap.t2("tlast")
-    syncs = float(np.sum(sync_cycles))
-    expected = len(cap.data) * CELLS_PER_BYTE * cap.cell_cycles + syncs
-    return (unwrap(t0, t1, expected) - syncs) / len(cap.data)
+    expected = len(cap.data) * CELLS_PER_BYTE * cap.cell_cycles + skipped
+    return (unwrap(t0, cap.t2("tlast"), expected) - skipped) / len(cap.data)
 
 
 STREAM_REVS = 1

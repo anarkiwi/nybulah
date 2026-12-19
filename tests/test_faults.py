@@ -1,11 +1,11 @@
 import numpy as np
 import pytest
+from vagrant_moses.images import gcr
+from vagrant_moses.images.capture import ByteCapture, segments
+from vagrant_moses.images.cycle import find_cycle
+from vagrant_moses.images.sector import format_track
 
-from nybulah.analysis import gcr
-from nybulah.analysis.capture import ByteCapture, segments
-from nybulah.analysis.cycle import find_cycle
 from nybulah.analysis.faults import FaultKind, capture_faults, code_valid, gcr_faults
-from nybulah.analysis.sector import format_track
 from nybulah.analysis.synth import byte_capture, simulate_capture
 
 

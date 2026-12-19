@@ -11,12 +11,14 @@ import time
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images import mfm
 
 from . import mfmstream as ms
-from .analysis import mfm
+from .analysis.mfm import ST_CRC, ST_RNF
 from .formats.mfmcap import MfmCapture
 from .link import WATCHDOG_IDLE_S, WATCHDOG_S, HandshakeTimeout
 from .monitor import Monitor, drivecode
+from .opencbm import flags
 
 CODE_BASE, CODE2, SPLIT = 0x0300, 0x0782, 0x0200
 CIA_PA = 0x4000
@@ -64,7 +66,7 @@ PB_WPRT = 0x40
 DOS_JOBS, JOB_RESET, JOB_DONE = 0x0002, 0x82, 0x80
 DOS_FLUSH_S = 32 * 0.010  # sieeeset controller ticks before DOS writes its cache back
 JOB_WAIT_S = 3 * 0.255 + 1.0  # reset_ctl: two delays and its register test
-STATUS = {"t0": ST_T0, "index": ST_IP, "wprot": ST_WP, "motor": ST_MO}
+STATUS = ((ST_T0, "t0"), (ST_IP, "index"), (ST_WP, "wprot"), (ST_MO, "motor"))
 
 
 class TrackError(IOError):
@@ -106,10 +108,6 @@ def restore_trace(steps, result, elapsed_us, rs):
         "elapsed_us": elapsed_us,
         "pulses": 0xFF - track if deadline else round(elapsed_us / STEP_US),
     }
-
-
-def _bits(value, names):
-    return {k: bool(value & v) for k, v in names.items()}
 
 
 def pa_state(pa, pb):
@@ -216,7 +214,7 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
         pb = self._result(PB_AT, 1)[0]
         return (
             {"status": status, "track_register": track}
-            | _bits(status, STATUS)
+            | flags(status, STATUS)
             | pa_state(pa, pb)
         )
 
@@ -243,10 +241,10 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
     def read_id(self):
         """The next ID: ``{c, h, r, n, crc_ok, status, time_us}``, or None."""
         status = self._call("readaddr", tmo=self._tmo(RNF_REVS + 1))[0]
-        if status == ST_FAIL or status & mfm.ST_RNF:
+        if status == ST_FAIL or status & ST_RNF:
             return None
         c, h, r, n = self._result(ID_AT, 4)
-        crc_ok = not status & mfm.ST_CRC
+        crc_ok = not status & ST_CRC
         return {"c": c, "h": h, "r": r, "n": n, "crc_ok": crc_ok, "status": status}
 
     def estimate(self):
@@ -339,7 +337,7 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
         return status, written
 
     def write_track(self, image):
-        """Write Track from an RLE image (:func:`mfm.rle`); returns the status."""
+        """Write Track from a :func:`.analysis.mfm.rle` image; returns the status."""
         self._buffer(np.asarray(image, np.uint8).tobytes())
         return self._call("writetrk", cyl=self.cylinder, buf=BUFFER, tmo=self._tmo(3))[
             0
@@ -447,7 +445,7 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
             [ms.entry(ms.OP_INDEX), ms.entry(ms.OP_READ_ADDRESS, rep=count)]
             + [ms.entry(ms.OP_INDEX, rep=2)]
         )
-        cmds = [c for c in got.commands if len(c.data) == 6 or c.status & mfm.ST_RNF]
+        cmds = [c for c in got.commands if len(c.data) == 6 or c.status & ST_RNF]
         return MfmCapture(
             "ids",
             self.cylinder,

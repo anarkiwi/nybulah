@@ -8,10 +8,8 @@ import dataclasses
 
 import numpy as np
 from numba import njit
-
-from .analysis.capture import trailing_ones
-from .analysis.gcr import SYNC_MIN_BITS as SYNC_ONES
-from .analysis.gcr import to_bits
+from vagrant_moses.images.capture import trailing_ones
+from vagrant_moses.images.gcr import SYNC_MIN_BITS as SYNC_ONES, to_bits
 
 ESC = 0x00
 KIND = 0x03
@@ -34,6 +32,7 @@ NW_POLL = 15  # SYNC read period in nw
 NW_SYNC = 33  # write of a byte from nw -> nw's first SYNC read after it
 NW_WRITE = (12, 21)  # byte ready -> its write from nw
 QUANT = 3  # T2 bits dropped by the timestamps
+INDEX_SLACK = 4  # bytes an INDEX may wait for a metadata slot after its edge
 CPU_HZ = 2_000_000
 
 

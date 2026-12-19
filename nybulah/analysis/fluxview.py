@@ -10,13 +10,13 @@ from dataclasses import dataclass
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.capture import segments
+from vagrant_moses.images.cycle import TrackKind, find_cycle, lag_window
+from vagrant_moses.images.g64 import SIDE1
+from vagrant_moses.images.gcr import bits_per_revolution, speed_zone
+from vagrant_moses.images.p64 import divider, interval_bits
 
-from ..formats.g64 import SIDE1
-from .capture import segments
-from .cycle import TrackKind, find_cycle, lag_window
 from .diskmap import _anchor, _faults, align
-from .flux import divider, interval_bits
-from .gcr import bits_per_revolution, speed_zone
 from .regions import ILLEGAL_ZEROS, chains, parse
 
 TIMING = ("flux", "tb", "zones", "track")

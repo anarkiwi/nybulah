@@ -2,9 +2,9 @@ import datetime
 
 import numpy as np
 import pytest
+from vagrant_moses.images import mfm
+from vagrant_moses.images.mfm import SectorSpec
 
-from nybulah.analysis import mfm
-from nybulah.analysis.mfm import SectorSpec
 from nybulah.formats import MfmDisk, imd, read_imd, write_imd
 
 HEADER = b"IMD 1.18: 09/10/2026 12:00:00\r\ntest"

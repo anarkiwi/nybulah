@@ -11,13 +11,13 @@ import sys
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.capture import trailing_ones
+from vagrant_moses.images.gcr import to_bits
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 # pylint: disable=wrong-import-position
 from nybulah import stream as fmt  # noqa: E402
-from nybulah.analysis.capture import trailing_ones  # noqa: E402
-from nybulah.analysis.gcr import to_bits  # noqa: E402
 from nybulah.nibbler import Capture  # noqa: E402
 from nybulah.pattern import _load_truth  # noqa: E402  pylint: disable=protected-access
 

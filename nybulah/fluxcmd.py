@@ -1,11 +1,11 @@
 """Analog flux view rendering for the flux and map --analog subcommands."""
 
 import pathlib
+from vagrant_moses.images.g64 import SIDE1
 
 from . import fluxviz
 from .analysis.fluxview import flux_disk
 from .fluxhtml import save_html
-from .formats.g64 import SIDE1
 
 
 def track_keys(spec):

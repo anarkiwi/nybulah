@@ -60,6 +60,8 @@ jobs:
         run: docker run --rm nybulah:test black --check nybulah tests
       - name: pylint
         run: docker run --rm nybulah:test pylint nybulah tests
+      - name: pysayme
+        run: docker run --rm nybulah:test pysayme check --behaviour
       - name: pytest
         run: >-
           docker run --rm nybulah:test python -m pytest -n auto -p no:cacheprovider

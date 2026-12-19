@@ -4,12 +4,12 @@ Write Track, Write Sector)."""
 
 import json
 import pathlib
+from vagrant_moses.images import read_d64, read_d71, write_d64, write_d71
+from vagrant_moses.images.d81 import read_d81, write_d81
+from vagrant_moses.images.g64 import write_g64
 
 from . import disk, disk1581, r1581, rawdisk
-from .formats import read_d64, read_d71, write_d64, write_d71
 from .formats import image as images
-from .formats.d81 import read_d81, write_d81
-from .formats.g64 import write_g64
 from .monitor import Monitor, protocols, resolve, supported
 from .nibbler import Nibbler, TrackError
 from .ramprobe import identify_model

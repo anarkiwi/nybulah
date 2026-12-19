@@ -5,7 +5,7 @@ import pytest
 
 from nybulah import cli, ramtest
 from nybulah.monitor import drivecode
-from nybulah.sim import Drive1541, Drive1571, Drive1581
+from nybulah.sim import make
 from nybulah.simhost import SimMonitor
 from nybulah.simx import adapter
 
@@ -18,59 +18,38 @@ def monitor(drive):
     return mon
 
 
-class StuckBit(Drive1541):
-    """Reads of addr return mask bits forced to value."""
-
-    def __init__(self, addr, mask, value, **kw):
-        super().__init__(**kw)
-        self.fault = (addr, mask, value)
-
-    def read(self, addr):
-        v = super().read(addr)
-        a, mask, value = self.fault
-        return v & ~mask | value if addr == a else v
-
-
-class Coupled(Drive1541):
-    """A rising aggressor bit sets the same bit of the victim (idempotent CF)."""
-
-    def __init__(self, aggressor, victim, bit, **kw):
-        super().__init__(**kw)
-        self.pair = (aggressor, victim, bit)
-
-    def write(self, addr, value):
-        aggressor, victim, bit = self.pair
-        rising = addr == aggressor and value & bit and not self.read(addr) & bit
-        super().write(addr, value)
-        if rising:
-            super().write(victim, self.read(victim) | bit)
+def faulty(*fault):
+    """A 1541 whose RAM carries ``fault`` (``Drive.add_fault``'s arguments)."""
+    drive = make()
+    drive.add_fault(*fault)
+    return drive
 
 
 @pytest.mark.parametrize(
-    "cls, runs, places",
+    "model, runs, places",
     [
         (
-            Drive1541,
+            "1541",
             {"base": [[0x200, 0x500]], "expansion": [[0x8000, 0xA000]]},
             [0x200, 0x8000],
         ),
         (
-            Drive1571,
+            "1571",
             {"base": [[0x200, 0x500]], "expansion": [[0x6000, 0x8000]]},
             [0x200, 0x6000],
         ),
-        (Drive1581, {"ram": [[0x200, 0x500], [0x800, 0x2000]]}, [0x200, 0x800]),
+        ("1581", {"ram": [[0x200, 0x500], [0x800, 0x2000]]}, [0x200, 0x800]),
     ],
 )
-def test_clean_ram_passes_and_is_restored(cls, runs, places):
-    drive = cls(device=8)
+def test_clean_ram_passes_and_is_restored(model, runs, places):
+    drive = make(model)
     rng = np.random.default_rng(1)
     spans = [r for rs in runs.values() for r in rs]
     for lo, hi in spans:
-        drive.load(lo, rng.integers(0, 256, hi - lo, dtype=np.uint8).tobytes())
-    before = [drive.dump(lo, hi - lo) for lo, hi in spans]
-    out = ramtest.RamTest(monitor(drive), cls.MODEL).run()
-    assert [drive.dump(lo, hi - lo) for lo, hi in spans] == before
+        drive.write(lo, rng.integers(0, 256, hi - lo, dtype=np.uint8).tobytes())
+    before = [drive.read(lo, hi - lo) for lo, hi in spans]
+    out = ramtest.RamTest(monitor(drive), model).run()
+    assert [drive.read(lo, hi - lo) for lo, hi in spans] == before
     assert out["ok"] and out["placements"] == places
     assert {k: v["runs"] for k, v in out["regions"].items()} == runs
     for r in out["regions"].values():
@@ -82,7 +61,7 @@ def test_clean_ram_passes_and_is_restored(cls, runs, places):
 
 @pytest.mark.parametrize("bg", list(ramtest.BACKGROUNDS))
 def test_drive_writes_the_host_background(bg):
-    drive = Drive1541(device=8)
+    drive = make()
     table = [0x04, 0x80, 0x9F]
     march = ramtest.March(monitor(drive), 0x02, table)
     for d in (0, 1):
@@ -91,11 +70,11 @@ def test_drive_writes_the_host_background(bg):
         for page in table:
             addr = np.arange(page << 8, (page + 1) << 8)
             want = (ramtest.background(addr, bg) ^ 0xFF * d).astype(np.uint8)
-            assert drive.dump(page << 8, 256) == want.tobytes()
+            assert drive.read(page << 8, 256) == want.tobytes()
 
 
 def test_stuck_bit_is_located():
-    drive = StuckBit(0x0642, 0x08, 0x08, device=8)
+    drive = faulty("stuck", 0x0642, 0x08, 0x08)
     out = ramtest.RamTest(monitor(drive), "1541", SMALL, ["solid"]).run()
     region = out["regions"]["t"]
     assert not out["ok"] and out["unsafe_pages"] == [0x0600]
@@ -116,7 +95,7 @@ def test_stuck_bit_is_located():
 
 
 def test_coupling_fault_is_located():
-    drive = Coupled(0x0510, 0x0511, 0x01, device=8)
+    drive = faulty("coupling", 0x0510, 0x01, 0x0511)
     out = ramtest.RamTest(monitor(drive), "1541", SMALL, ["solid"]).run()
     region = out["regions"]["t"]
     assert region["failing_pages"] == {0x0500: region["failures"]}
@@ -127,7 +106,7 @@ def test_coupling_fault_is_located():
 
 
 def test_address_alias_is_located():
-    drive = Drive1541(device=8, expansion=((0x8000, 0xA000, 0x1000),))
+    drive = make(expansion=((0x8000, 0xA000, 0x1000),))
     out = ramtest.RamTest(monitor(drive), "1541", backgrounds=["addr_hi"]).run()
     exp, base = out["regions"]["expansion"], out["regions"]["base"]
     assert out["unsafe_pages"] == list(range(0x8000, 0xA000, 0x100))
@@ -141,10 +120,10 @@ def test_address_alias_is_located():
 
 
 def test_log_is_capped_but_counts_are_complete():
-    drive = Drive1541(device=8)
+    drive = make()
     march = ramtest.March(monitor(drive), 0x06, [0x02, 0x03])
     march.element((False, None, 0), "solid")
-    drive.load(0x0200, b"\x01" * 512)
+    drive.write(0x0200, b"\x01" * 512)
     per_page, log = march.element((False, 0, None), "solid")
     assert per_page.tolist() == [256, 256] and len(log) == ramtest.NLOG
     assert log[:, 0].tolist() == list(range(0x0200, 0x0200 + ramtest.NLOG))
@@ -157,7 +136,7 @@ def test_regions_avoid_io_monitor_stack_and_zero_page():
             assert pages.min() >= ramtest.FIRST_PAGE, name
             assert not np.isin(pages, [5, 6, 7]).any()
     with pytest.raises(ValueError, match="I/O"):
-        ramtest.RamTest(monitor(Drive1541()), "1541", {"io": np.array([0x18])})
+        ramtest.RamTest(monitor(make()), "1541", {"io": np.array([0x18])})
 
 
 def test_placements_avoid_unsafe_pages():
@@ -166,7 +145,7 @@ def test_placements_avoid_unsafe_pages():
     with pytest.raises(ValueError, match="sound RAM"):
         ramtest.placements(np.array([2, 4]), 2)
     with pytest.raises(ValueError, match="at most"):
-        ramtest.March(monitor(Drive1541()), 2, np.arange(ramtest.MAXP + 1))
+        ramtest.March(monitor(make()), 2, np.arange(ramtest.MAXP + 1))
 
 
 def test_relocation_only_moves_address_high_bytes(monkeypatch):

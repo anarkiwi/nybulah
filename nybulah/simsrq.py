@@ -9,11 +9,14 @@ import argparse
 import dataclasses
 from functools import cached_property
 
+from vagrant_moses import hostprog as hp
+
+from . import adapterprog as prog
 from . import stream as fmt
-from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA, IEC_SRQ
+from .opencbm import IEC_ATN, IEC_CLOCK, IEC_SRQ
 from .sim import IdleDOSDrive, IdleFastDrive
-from .simx import AVR_FOUND, AVR_HZ, AVR_POLL, AVR_RISE, AVR_SYNC
-from .simx import MODELS, SimX, TimedBus, XError
+from .simx import AVR_FOUND, AVR_HZ, AVR_POLL, AVR_RISE, AVR_SYNC, FOUND_AT
+from .simx import SimX, XError, timed
 
 SRQ_U = 2  # cycles per CNT phase: timer A latch 1
 SRQ_LAST = 15 * SRQ_U  # first fall of a byte to its last rise
@@ -31,6 +34,7 @@ USB_BANK = 32
 # and handshake packets plus two turnarounds of 7.5 bit times, at 12 Mbit/s.
 USB_PACKET_US = (35 + (8 + 8 + 8 * USB_BANK + 16 + 3) + 19 + 15) / 12
 STREAM_TIMEOUT_US = 20_000.0  # no SRQ fall: drive gone (metadata every <256 cycles)
+SRQ_BITS = tuple((7 - k, None) for k in range(8))  # (DATA, CLK) byte bit of bit k
 # ATN hold (x.c stream_stop): the drive's longest wait between ATN checks, 256
 # bytes of 8 cells at zone 0 and 285 rpm, then until SRQ stays released this long.
 STREAM_ATN_MIN_US = 256 * 8 * 4.0 * 300 / 285
@@ -104,16 +108,6 @@ class SrqTiming:
         """Write: first SRQ assertion after the detecting poll."""
         return AVR_FOUND + SRQ_ENCODE
 
-    def changes(self, burst, flip=lambda k, i: 0):
-        """(clock, lines) of a host -> drive burst; flip(bit, byte) xors lines."""
-        out = []
-        for i, b in enumerate(burst):
-            for k in range(8):
-                data = (0 if b >> 7 - k & 1 else IEC_DATA) ^ flip(k, i)
-                at = self.first + i * self.period + k * self.bit
-                out += [(at, IEC_SRQ | data), (at + self.low, data)]
-        return out + [(out[-1][0] + self.bit - self.low, 0)] if out else out
-
     def read_slack(self, ppm=0.0):
         """Per sample, then the next byte's first poll: (left, right) slack in us."""
         e, c = abs(ppm) * 1e-6, self.f
@@ -148,23 +142,6 @@ class SimSRQ(SimX):
         super().__init__(drive, dev, timing, seed, **kw)
         self.data_skew = 0.0
 
-    def _split(self, t, changes):
-        """(time, lines) host writes for changes from detection t, DATA skewed."""
-        events = sorted(
-            (
-                self._clock(t, clock) + (self.data_skew if line == IEC_DATA else 0),
-                line,
-                v,
-            )
-            for clock, v in changes
-            for line in (IEC_SRQ, IEC_DATA)
-        )
-        lines, out = self.bus.host_lines, []
-        for at, line, v in events:
-            lines = lines & ~line | v & line
-            out.append((at, lines))
-        return out
-
     def supports(self, protocol):
         """Whether this adapter speaks protocol ("srq"/"s4" need firmware 11,
         "stream" 12)."""
@@ -177,44 +154,55 @@ class SimSRQ(SimX):
     def _srq_timing(self, f):
         return SrqTiming(f or round(16 * self.timing.cyc))
 
-    def _next_fall(self, t, st):
-        """Detection of the next byte's first fall after the byte detected at t."""
-        p = SRQ_POLL / 16
-        start = self._clock(t, st.start)
-        deadline = start + 4 / 16 + (st.polls - 2) * p
-        high = self._poll_until(IEC_SRQ, False, start, deadline, p, 0.0)
-        if high is None:
-            return None
-        return self._poll_until(IEC_SRQ, True, high + 4 / 16, deadline, p, 0.0)
+    @staticmethod
+    def _samples(st, skew, floor=0, meta=False):
+        """GET rows of a byte's DATA samples (inverted: held low reads 1), none before
+        floor clocks from its detection; meta takes CLK beside the first into bit 8."""
+        rows = []
+        for j, off in enumerate(st.sample):
+            rows += [(hp.AT, max(floor, off + skew)), (hp.GET, prog.DATA, 7 - j)]
+            rows += [(hp.GET, prog.CLK, 8)] if meta and j == 0 else []
+        return rows
+
+    def _read_tables(self, st, skew):
+        found = self._found(IEC_CLOCK) + self._samples(st, skew, FOUND_AT)
+        body = [
+            hp.wait(prog.SRQ, 0, st.start + skew, SRQ_POLL, st.polls),
+            hp.wait(prog.SRQ, prog.SRQ, 0, SRQ_POLL, st.polls, cont=True),
+        ] + self._samples(st, skew)
+        return hp.prepare(found), hp.prepare(body)
 
     def srq_read(self, size, f=None):
         """Drive -> host SRQ transfer of size bytes."""
-        st = self._srq_timing(f)
-
-        def burst(t, n, first, out):
-            for i in range(n):
-                if i and (t := self._next_fall(t, st)) is None:
-                    raise self._fail(XError("SRQ byte missing"), out)
-                b = 0
-                for j, off in enumerate(st.sample):
-                    at = self._clock(t, off) - st.sync / 16
-                    self._advance(at)
-                    level = self.bus.level(at) ^ self._flip(j, first + i)
-                    b |= (0 if level & IEC_DATA else 1) << 7 - j
-                out.append(b)
-            return at  # pylint: disable=undefined-loop-variable
-
-        return self._read_bursts(size, burst, IEC_CLOCK, IEC_SRQ)
+        st, skew = self._srq_timing(f), prog.clocks(self.skew)
+        tables = self._prepared(
+            ("srq_read", st, skew), lambda: self._read_tables(st, skew)
+        )
+        return self._read_program(
+            size, IEC_CLOCK, IEC_SRQ, tables, SRQ_BITS, head=1, invert=0xFF
+        )
 
     def srq_write(self, data, f=None):
         """Host -> drive SRQ transfer."""
-        st = self._srq_timing(f)
-        self._write_bursts(
-            data,
-            lambda t, burst, first: self._split(
-                t, st.changes(burst, lambda k, i: self._flip(k, first + i))
-            ),
+        st, skew = self._srq_timing(f), prog.clocks(self.skew)
+        lag = prog.clocks(self.data_skew)
+        sched = self._prepared(
+            ("srq_write", st, skew, lag), lambda: self._schedule(st, skew, lag)
         )
+        self._write_program(data, sched, SRQ_BITS)
+
+    @staticmethod
+    def _schedule(st, skew, lag):
+        events = []
+        for k in range(8):
+            at = st.first + k * st.bit + skew
+            events += [
+                (at, (hp.OUT, prog.SRQ, 0)),
+                (at + lag, prog.put(prog.DATA, 7 - k, 0)),
+                (at + st.low, (hp.OUT, 0, prog.SRQ)),
+            ]
+        last = ((st.first + skew + lag, (hp.OUT, 0, prog.DATA)),)
+        return prog.Schedule(st.period, tuple(events), last)
 
     def srq2_stream(self, size, packet_us=USB_PACKET_US, frame=None):
         """Firmware v12 streaming receive (2 MHz): adapter output, at most size bytes.
@@ -224,49 +212,60 @@ class SimSRQ(SimX):
         """
         if self.firmware < STREAM_FIRMWARE:
             raise XError("firmware lacks streaming")
-        st = self._srq_timing(8)
-        frame = st.frame[1] if frame is None else frame
+        st, skew = self._srq_timing(8), prog.clocks(self.skew)
+        frame = (st.frame[1] if frame is None else frame) + skew
+        found, body = self._prepared(
+            ("stream", st, skew, frame), lambda: self._stream_tables(st, skew, frame)
+        )
         usb = UsbIn(size, packet_us)
         try:
-            t = self._sync(1, IEC_CLOCK, IEC_SRQ)
+            r, clk, kw = self._go_sync(1, IEC_CLOCK, IEC_SRQ, found)
         except XError as e:
             raise self._fail(e, b"")
-        self._host(0, t + (AVR_FOUND + 2) / 16)
-        self._go = False
-        self.count["bursts"] += 1
-        while True:
-            b, meta = 0, False
-            for j, off in enumerate(st.sample):
-                at = self._clock(t, off) - st.sync / 16
-                self._advance(at)
-                level = self.bus.level(at)
-                b |= (0 if level & IEC_DATA else 1) << 7 - j
-                meta |= j == 0 and bool(level & IEC_CLOCK)
-            code = usb.put(t, b, meta)
-            if code is None and meta and b in fmt.DRIVE_END:
-                code = fmt.A_DONE
-            at = self._clock(t, frame)
-            self._advance(at)
-            if code is None and self.bus.level(at) & IEC_SRQ:
-                code = fmt.A_FRAMING
-            if code is None:
-                t = self._poll_until(
-                    IEC_SRQ, True, at, at + STREAM_TIMEOUT_US, st.poll / 16, 0.0
-                )
-                if t is None:
-                    code, at = fmt.A_TIMEOUT, at + STREAM_TIMEOUT_US
-            if code is not None:
-                break
-        self.now = at
+        gap = frame * 1e6 / clk.hz - 1e-3
+        code = self._stream_put(usb, r.words, [r.mark_us])
+        while code is None and r.why == "done":
+            r = self._run(body, usb.ahead(gap), after=r, stamps=True, **kw)
+            code = self._stream_put(usb, r.words, r.marks_us)
+        self._ended(r, "done", "match", "expect", "timeout")
+        self.now = clk.us(r.state.mark + frame)
+        if code is None:
+            code = fmt.A_FRAMING if r.why == "expect" else fmt.A_TIMEOUT
+            if r.why == "timeout":
+                self.now = r.state.last_poll_us
         if code != fmt.A_DONE:
             self._stop_drive()
         return usb.close(code)
+
+    def _stream_tables(self, st, skew, frame):
+        polls = prog.clocks(STREAM_TIMEOUT_US) // st.poll + 1
+        ends = (0x100 | ~v & 0xFF for v in fmt.DRIVE_END)
+        byte = self._samples(st, skew, FOUND_AT, True) + [hp.stop(0x1FF, *ends)]
+        body = [
+            (hp.AT, frame),
+            hp.expect(prog.SRQ, 0),
+            hp.wait(prog.SRQ, prog.SRQ, frame, st.poll, polls),
+        ] + byte
+        return hp.prepare(self._found(IEC_CLOCK) + byte), hp.prepare(body)
+
+    @staticmethod
+    def _stream_put(usb, words, marks_us):
+        """Put a stream program's bytes at their detection times: an adapter code
+        ends it."""
+        for w, t in zip(words.tolist(), list(marks_us)):
+            b, meta = ~w & 0xFF, bool(w & 0x100)
+            code = usb.put(t, b, meta)
+            if code is None and meta and b in fmt.DRIVE_END:
+                code = fmt.A_DONE
+            if code is not None:
+                return code
+        return None
 
     def _stop_drive(self):
         """Hold ATN STREAM_ATN_MIN_US, then until SRQ stays released STREAM_QUIET_US
         (at most STREAM_ATN_US), then release it."""
         t0 = self.now
-        self._host(IEC_ATN, t0)
+        self.drive_host(IEC_ATN, t0)
         last = t0 + STREAM_ATN_MIN_US - STREAM_QUIET_US
         self.now = max(self.now, last)
         while self.now - last < STREAM_QUIET_US and self.now - t0 < STREAM_ATN_US:
@@ -277,7 +276,7 @@ class SimSRQ(SimX):
                 self.now = last + STREAM_QUIET_US
                 break
             last = self.now = nxt + 1.0
-        self._host(0, self.now)
+        self.drive_host(0, self.now)
         self.count["atn_stops"] += 1
 
     def srq2_read(self, size):
@@ -312,6 +311,18 @@ class UsbIn:
             self.flight.append(max(t, last) + self.packet_us)
         return None
 
+    def ahead(self, gap_us):
+        """Bytes to put before, and including, the first that may be truncated or, with
+        bytes at least gap_us apart, overrun: each before it can be put at any time.
+        A packet in USB_BANK / 2 such gaps never leaves two banks waiting."""
+        n = len(self.out)
+        room = max(0, (self.size - 5 - n) // 2 + 1)
+        if self.packet_us <= USB_BANK // 2 * gap_us:
+            return room + 1
+        edge = n if n % USB_BANK == 0 else n + USB_BANK - 1 - n % USB_BANK
+        bank = max(0, -(-(edge - n - 1) // 2))
+        return min(bank, room) + 1
+
     def put(self, t, b, meta):
         """Store a received byte (escaped) at time t; an adapter code stops it."""
         pair = meta or b == fmt.ESC
@@ -338,21 +349,15 @@ class UsbIn:
         return (len(self.out) - i) % 2 == 1
 
 
-def make(cyc=1.0, rise=0.5, peers=0, dev=8, delay=0, **kw):
-    """SimSRQ around a timed 1571 (model="1581": a 1581 at 2 MHz; CIA start delay in
-    cycles) and idle DOS peers (fast_peers: IdleFastDrive)."""
-    bus = TimedBus(rise)
-    model = kw.pop("model", "1571")
-    cyc = 0.5 if model == "1581" else cyc
-    drive = MODELS[model](
-        device=dev, bus=bus, cyc=cyc, read_jitter=kw.pop("read_jitter", 0.0)
-    )
+def make(cyc=1.0, rise=0.5, peers=0, dev=8, **kw):
+    """SimSRQ around a timed 1571 (model="1581": a 1581) and idle DOS peers
+    (fast_peers: IdleFastDrive); ``kw`` for SimSRQ and ``simx.timed``."""
+    drive, bus = timed(kw.pop("model", "1571"), cyc, rise, dev, kw)
     for _ in range(kw.pop("fast_peers", 0)):
         IdleFastDrive(bus)
-    drive.cia.delay = delay
     for _ in range(peers):
         IdleDOSDrive(bus)
-    return SimSRQ(drive, dev, **kw)
+    return SimSRQ(drive, dev, bus=bus, **kw)
 
 
 def report(f):

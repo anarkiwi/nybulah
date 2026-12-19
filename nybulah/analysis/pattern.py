@@ -11,14 +11,32 @@ import dataclasses
 
 import numba
 import numpy as np
+from vagrant_moses.images.capture import hidden_syncs
+from vagrant_moses.images.cycle import (
+    DEFAULT_ALPHA,
+    UNMEASURED_TOLERANCE,
+    _threshold,
+    _zscore,
+    lag_window,
+)
+from vagrant_moses.images.gcr import (
+    SYNC_MIN_BITS,
+    bit_rate,
+    bits_per_revolution,
+    encode_bits,
+    runs_of_ones,
+    speed_zone,
+    to_bits,
+    track_capacity,
+)
+from vagrant_moses.images.sector import (
+    GAP_BYTE,
+    HEADER_GAP_BYTES,
+    SECTOR_BYTES,
+    SYNC_BYTES,
+    format_track,
+)
 
-from .capture import _hidden
-from .cycle import DEFAULT_ALPHA, UNMEASURED_TOLERANCE, _threshold, _zscore
-from .cycle import lag_window
-from .gcr import SYNC_MIN_BITS, bit_rate, bits_per_revolution, encode_bits
-from .gcr import runs_of_ones, speed_zone, to_bits, track_capacity
-from .sector import GAP_BYTE, HEADER_GAP_BYTES, SECTOR_BYTES, SYNC_BYTES
-from .sector import format_track
 from ..passes import CPU_HZ, ts_pulse
 
 SEED = 1571
@@ -562,7 +580,7 @@ def capture_bits(cap):
     data = np.asarray(cap.data, np.uint8)[: cap.valid_bytes]
     keep = cap.positions < cap.valid_bytes
     pos = cap.positions[keep]
-    ends, _, extra = _hidden(to_bits(data), pos, cap.sync_bits[keep])
+    ends, _, extra = hidden_syncs(to_bits(data), pos, cap.sync_bits[keep])
     lead = SYNC_MIN_BITS if cap.start == "sync" else 0
     cum = np.concatenate(([0], np.cumsum(extra)))
 

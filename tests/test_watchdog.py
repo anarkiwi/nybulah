@@ -14,32 +14,42 @@ from nybulah.monitor import (
     recover,
 )
 from nybulah.opencbm import IEC_DATA
+from nybulah.sim import VIA1, Bus, HostGone, SimTimeout, make, reset
 from nybulah.simx import adapter
-from nybulah.sim import Bus, Drive1541, Drive1571, HostGone, SimIOWrite, SimTimeout
 from nybulah.simhost import SimCBM
 
 TIMEOUT = CLOCK_HZ * WATCHDOG_S
 IDLE = CLOCK_HZ * WATCHDOG_IDLE_S
 ZP = bytes(range(0x11, 0x17))
 VIA = (0x01, 0x42, 0x1234)
+ACR, IFR, IER, T1L = VIA1 + 0xB, VIA1 + 0xD, VIA1 + 0xE, VIA1 + 6
+PB_OUT = 0x1A
 
 
-def armed(proto, cls=Drive1541, **kw):
-    cbm = adapter(proto, cls, device=10)
+def via_state(d):
+    """VIA1's (ACR, IER, T1 latch)."""
+    return d.peek(ACR), d.peek(IER) & 0x7F, d.peek(T1L) | d.peek(T1L + 1) << 8
+
+
+def armed(proto, model="1541", **kw):
+    cbm = adapter(proto, model, device=10)
     d = cbm.drive
-    d.load(0x30, ZP)
-    d.via1.acr, d.via1.ier, d.via1.latch = VIA
+    d.write(0x30, ZP)
+    acr, ier, latch = VIA
+    d.write(T1L, latch.to_bytes(2, "little"))
+    d.poke(ACR, acr)
+    d.poke(IER, 0x80 | ier)
     mon = Monitor(cbm, 10, proto, **kw)
     mon.start()
-    assert not d.via1.ier & 0x40 and d.via1.acr & 0xC0 == 0x40
+    assert not d.peek(IER) & 0x40 and d.peek(ACR) & 0xC0 == 0x40
     return cbm, mon
 
 
 def assert_returned(d):
-    assert d.halted and d.pb_out == 0
-    assert d.dump(0x30, len(ZP)) == ZP
-    assert d.via1.state() == VIA
-    assert not d.via1.ifr() & 0x40
+    assert d.halted and d.peek(VIA1) & PB_OUT == 0
+    assert d.read(0x30, len(ZP)) == ZP
+    assert via_state(d) == VIA
+    assert not d.peek(IFR) & 0x40
 
 
 @pytest.mark.parametrize("proto", ["s1", "s2", "s3"])
@@ -115,10 +125,10 @@ def test_long_pause_restarts_live_monitor():
 
 @pytest.mark.parametrize("proto", ["s2", "s3"])
 def test_drive_left_inside_window_recovers(proto):
-    cbm = adapter(proto, Drive1571, device=10)
+    cbm = adapter(proto, "1571", device=10)
     with pytest.raises(HandshakeTimeout, match="left the monitor") as e:
         with Monitor(cbm, 10, proto) as mon:
-            cbm.drive.reset()
+            reset(cbm.drive)
             mon.read(0x6000, 1)
     assert answers(e.value.recovered) and not mon.running
     assert cbm.bus.lines() == 0
@@ -127,7 +137,7 @@ def test_drive_left_inside_window_recovers(proto):
 @pytest.mark.parametrize("proto", ["s1", "s2", "s3"])
 def test_stop_after_drive_exit_releases_host(proto):
     cbm, mon = armed(proto)
-    cbm.drive.reset()
+    reset(cbm.drive)
     mon.stop()
     assert cbm.bus.lines() == 0 and not mon.running
 
@@ -136,23 +146,29 @@ class StuckData:
     """A device holding DATA until RESET."""
 
     def __init__(self, cbm):
-        self.bus, reset = cbm.bus, cbm.reset
-        self.bus.devices.append(self)
+        self.bus, bus_reset = cbm.bus, cbm.reset
+        self.bus.add_peer(self)
 
         def release():
-            self.bus.devices.remove(self)
-            reset()
+            self.bus.peers.remove(self)
+            bus_reset()
 
         cbm.reset = release
 
     @staticmethod
-    def drive_lines():
+    def lines(_host):
         return IEC_DATA
+
+    def srq_rise(self):
+        """SRQ released by the host."""
+
+    def atn_command(self, byte):
+        """A command byte under ATN."""
 
 
 def test_start_rejects_busy_bus_and_recovers():
     bus = Bus()
-    cbm = SimCBM(Drive1541(device=10, bus=bus), dev=10)
+    cbm = SimCBM(make(unit=10), dev=10, bus=bus)
     StuckData(cbm)
     with pytest.raises(BusNotIdle, match="not idle") as e:
         with Monitor(cbm, 10, "s1", timeout=0.05):
@@ -161,11 +177,11 @@ def test_start_rejects_busy_bus_and_recovers():
 
 
 def test_recover_retries_reset():
-    cbm = SimCBM(Drive1541(device=10, resets_to_boot=2), dev=10)
+    cbm = SimCBM(make(unit=10), dev=10, resets_to_boot=2)
     Monitor(cbm, 10, "s1").start()
     assert cbm.status(10).startswith("99")
     assert recover(cbm, 10, timeout=0.01).startswith("73,CBM DOS V2.6")
-    wedged = SimCBM(Drive1541(device=9, resets_to_boot=3), dev=9)
+    wedged = SimCBM(make(unit=9), dev=9, resets_to_boot=3)
     Monitor(wedged, 9, "s1").start()
     with pytest.raises(DriveUnresponsive):
         recover(wedged, 9, timeout=0.01)
@@ -182,39 +198,6 @@ def test_protocols_and_unsupported():
         Monitor(SimCBM(), 8, "s3")
 
 
-def test_sim_rejects_io_and_mirror_writes():
-    d41, d71 = Drive1541(), Drive1571(expansion=())
-    for d, addr in ((d41, 0x1810), (d41, 0x1C00), (d41, 0x0800), (d71, 0x2000)):
-        with pytest.raises(SimIOWrite):
-            d.write(addr, 0)
-    d41.write(0xC000, 1)
-    d71.write(0x7000, 1)
-    assert d71.read(0x7000) == 0x70
+def test_waiting_on_a_halted_drive_times_out():
     with pytest.raises(SimTimeout):
-        SimCBM(d41).iec_wait(IEC_DATA, 1)
-
-
-@pytest.mark.parametrize("freerun", [True, False])
-def test_via_timer1_modes(freerun):
-    d = Drive1541()
-    via = d.via1
-    via.write(0xB, 0x40 if freerun else 0)
-    via.write(4, 98)
-    via.write(5, 0)
-    d.cycles = 98
-    assert not via.ifr() & 0x40
-    d.cycles = 300
-    assert via.read(0xD) & 0x40
-    via.write(0xE, 0xC0)
-    assert via.read(0xD) & 0x80 and via.read(0xE) == 0xC0
-    via.read(4)
-    assert not via.ifr() & 0x40
-    d.cycles = 400
-    assert bool(via.ifr() & 0x40) == freerun
-    via.write(0xD, 0x40)
-    assert not via.ifr() & 0x40
-    via.write(7, 0x12)
-    assert via.read(7) == 0x12 and via.read(6) == 98
-    via.write(0xE, 0x40)
-    via.write(3, 0xFF)
-    assert via.ier == 0 and via.read(3) == 0xFF
+        SimCBM(make()).iec_wait(IEC_DATA, 1)

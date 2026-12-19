@@ -56,9 +56,9 @@ def run(pkg):
     return int(out.stdout)
 
 
-def test_closure_of_simfast():
-    names = {f.name for f in jitcache.closure(jitcache.ROOT / "simfast.py")}
-    assert {"simfast.py", "simwd.py", "simcia.py", "sim.py", "simdisk.py"} <= names
+def test_closure_of_simhost():
+    names = {f.name for f in jitcache.closure(jitcache.ROOT / "simhost.py")}
+    assert {"simhost.py", "sim.py", "opencbm.py"} <= names
     assert "cli.py" not in names
 
 

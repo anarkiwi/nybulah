@@ -6,54 +6,39 @@ the capture that is not the next latched byte, every latch (L), VIA2 port read
 """
 
 import argparse
-import bisect
 import pathlib
 import sys
+
+from vagrant_moses.images import d64_to_g64
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 # pylint: disable=wrong-import-position,wrong-import-order,import-error
 from conftest import random_d64  # noqa: E402
-from stream_margin import MONITOR, STREAM_MHZ, labels  # noqa: E402
+from stream_margin import STREAM_MHZ, labels, port_reads, site_of  # noqa: E402
+from stream_margin import stream_writes, traced  # noqa: E402
 from test_stream import rig  # noqa: E402
 
-from nybulah.formats import d64_to_g64  # noqa: E402
-from nybulah.simdisk import Media, log_bytes  # noqa: E402
+from nybulah.simdisk import g64_media, log_bytes  # noqa: E402
 
 
 def trace(halftrack, rpm, revolutions):
     """(events, capture, latched bytes, latch times) of one stream."""
     addrs, names = labels()
-    cbm, mech, nib = rig(
-        Media.from_g64(d64_to_g64(random_d64(), progress=False), rpm=rpm)
-    )
-    drive, events = cbm.drive, []
-
-    def site(pc):
-        return names[max(bisect.bisect_right(addrs, pc - 1) - 1, 0)]
-
-    cia_write, read = drive.cia.write, mech.read
-
-    def on_write(reg, value, cycles):
-        if reg == 12 and drive.mpu.pc < MONITOR:
-            events.append(
-                (drive.time(cycles) * STREAM_MHZ, "W", value, site(drive.mpu.pc))
-            )
-        return cia_write(reg, value, cycles)
-
-    def on_read(fdc, reg, cycles, pc=-1):
-        if not fdc and reg in (0, 1):
-            kind = "rPB" if reg == 0 else "rPA"
-            events.append((drive.time(cycles) * STREAM_MHZ, kind, 0, site(pc)))
-        return read(fdc, reg, cycles, pc)
-
-    drive.cia.write, mech.read = on_write, on_read
+    _, drive, nib = rig(g64_media(d64_to_g64(random_d64(), progress=False), rpm=rpm))
     nib.seek(halftrack)
-    mech.log = []
-    cap = nib.stream(halftrack, revolutions=revolutions)
-    data, times = log_bytes(mech.log)
-    events += [(e[1] * STREAM_MHZ, "L", e[2], "") for e in mech.log if e[0] == "byte"]
+    cap, tr, start = traced(
+        drive, lambda: nib.stream(halftrack, revolutions=revolutions)
+    )
+    events = []
+    for t, pc, value in zip(*stream_writes(tr, start)):
+        events.append((t, "W", int(value), site_of(addrs, names, int(pc))))
+    for t, pc, reg in zip(*port_reads(tr, start, (0, 1))):
+        kind = "rPB" if reg == 0 else "rPA"
+        events.append((t, kind, 0, site_of(addrs, names, int(pc))))
+    data, times = log_bytes(tr["mech"])
+    events += [(t * STREAM_MHZ, "L", b, "") for t, b in zip(times, data)]
     return sorted(events), cap, data, times * STREAM_MHZ
 
 

@@ -1,11 +1,11 @@
 import numpy as np
 import pytest
+from vagrant_moses.images import D71, d64_to_g64
+from vagrant_moses.images.sector import SectorError
 
 from nybulah import disk
-from nybulah.analysis.sector import SectorError
-from nybulah.formats import D71, d64_to_g64
 from nybulah.nibbler import Capture
-from nybulah.simdisk import Media
+from nybulah.simdisk import g64_media, track_cells
 
 FEW = (1, 17, 18, 19, 24, 25, 30, 31, 35)
 
@@ -37,7 +37,7 @@ def rows(image, jobs):
 
 def test_read_reports_error_bytes(make_rig, image, tmp_path):
     bad = with_errors(type(image)(image.data.copy()))
-    drive, nib = make_rig("1541", Media.from_g64(d64_to_g64(bad, progress=False)))
+    drive, nib = make_rig("1541", g64_media(d64_to_g64(bad, progress=False)))
     jobs = few_jobs()
     data, errors = disk.read_jobs(
         nib, jobs, retries=1, archive=tmp_path, progress=False
@@ -46,17 +46,17 @@ def test_read_reports_error_bytes(make_rig, image, tmp_path):
     assert (errors == bad.errors[want]).all()
     ok = errors == SectorError.OK
     assert (data[ok] == bad.data[want][ok]).all()
-    assert drive.mech.bumps == 0
+    assert drive.bumps == 0
     saved = sorted(tmp_path.glob("read-*.npz"))
     assert saved and Capture.load(saved[0]).halftrack in {2 * t for t in FEW}
 
 
 def test_calibrate_relabels_head(make_rig, g64):
-    drive, nib = make_rig("1541", Media.from_g64(g64))
+    drive, nib = make_rig("1541", g64_media(g64))
     nib.seek(36)
     nib.halftrack = 30
     assert disk.calibrate(nib, disk.Archive()) > 0
-    assert nib.halftrack == drive.mech.halftrack == 42
+    assert nib.halftrack == drive.halftrack == 42
 
 
 def test_write_verify_round_trip(make_rig, image):
@@ -69,35 +69,38 @@ def test_write_verify_round_trip(make_rig, image):
     )
     assert report["rpm"] == pytest.approx(300.0, rel=1e-3)
     assert [t["attempts"] for t in report["tracks"]] == [1] * len(jobs)
-    assert drive.mech.underruns <= len(jobs) + 1
+    assert drive.underruns <= len(jobs) + 1
     _, errors = disk.read_jobs(nib, jobs, progress=False)
     assert (errors == disk.written_errors(bad.errors[want])).all()
+
+
+def spoil(drive, halftrack, cells):
+    """Zero ``cells`` of the track the drive just wrote at ``halftrack``."""
+    track = drive.disk().tracks[(0, halftrack)]
+    track.cells[cells] = 0
+    drive.set_track((0, halftrack), track)
 
 
 def test_verify_catches_corrupt_write(make_rig, image):
     drive, nib = make_rig("1541")
     jobs = few_jobs()[:2]
     want = rows(image, jobs)
-    writes = []
+    writes, spoiled = [], [lambda density: writes.count(2) == 2, slice(4000, 12000)]
     write_track = nib.write_track
 
-    def counted(*args, **kw):
-        writes.append(args[0])
-        return write_track(*args, **kw)
-
-    def corrupt(key, cell, bit):
-        first_data = writes.count(2) == 2
-        return 0 if key == (0, 2) and first_data and 4000 <= cell < 12000 else bit
+    def counted(halftrack, data, density=None, **kw):
+        writes.append(halftrack)
+        out = write_track(halftrack, data, density, **kw)
+        if halftrack == 2 and spoiled[0](density):
+            spoil(drive, halftrack, spoiled[1])
+        return out
 
     nib.write_track = counted
-    drive.mech.corrupt = corrupt
     report = disk.write_jobs(
         nib, jobs, image.data[want], image.errors[want], image.disk_id, progress=False
     )
     assert [t["attempts"] for t in report["tracks"]] == [2, 1]
-    drive.mech.corrupt = lambda key, cell, bit: (
-        0 if key == (0, 2) and drive.mech.zone == 3 else bit
-    )
+    spoiled[:] = [lambda density: density in (None, 3), slice(None)]
     report = disk.write_jobs(
         nib,
         jobs,
@@ -129,7 +132,7 @@ def test_model_and_size_gates(make_rig, image):
 
 
 def test_survey(make_rig, g64):
-    _, nib = make_rig("1571", Media.from_g64(g64))
+    _, nib = make_rig("1571", g64_media(g64))
     out = disk.survey(nib)
     assert [z["zone"] for z in out["zones"]] == [3, 2, 1, 0]
     assert all(
@@ -150,14 +153,14 @@ def test_d71_sides_subset(make_rig, image):
         nib, jobs, d71.data[want], d71.errors[want], d71.disk_id, progress=False
     )
     assert not disk.failed(report)
-    assert (0, 2) in drive.mech.media.tracks and (1, 2) in drive.mech.media.tracks
+    assert track_cells(drive, 2) is not None and track_cells(drive, 2, 1) is not None
     data, errors = disk.read_jobs(nib, jobs, progress=False)
     assert (errors == SectorError.OK).all() and (data == d71.data[want]).all()
 
 
 @pytest.mark.slow
 def test_full_d64_read(make_rig, image, g64):
-    _, nib = make_rig("1541", Media.from_g64(g64))
+    _, nib = make_rig("1541", g64_media(g64))
     out = disk.read_d64(nib, progress=False)
     assert (out.errors == SectorError.OK).all() and (out.data == image.data).all()
 

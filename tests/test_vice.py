@@ -4,12 +4,12 @@ VIA, WD177x) through the binary monitor; skipped unless x64sc and x128 are insta
 
 import numpy as np
 import pytest
+from vagrant_moses.images import d71, d81, mfm
 
 from nybulah import mfmstream as ms
 from nybulah import r1581, vice
 from nybulah import vicebench as vb
-from nybulah.analysis import mfm
-from nybulah.formats import d71, d81
+from nybulah.analysis.mfm import ST_CRC, ST_LOST, ST_RNF, plan_track
 from nybulah.monitor import drivecode
 from nybulah.nibbler import CODE_BASE, PREP, RESULT, SEEK_CODE, ZP
 
@@ -88,7 +88,7 @@ def test_1581_reads_match_d81(image):
             want = side_sectors(image, CYL, side)
             for r in range(1, mfm.SECTORS + 1):
                 data, status = b.drive.read_sector(CYL, r)
-                assert not status & (mfm.ST_RNF | mfm.ST_CRC | mfm.ST_LOST)
+                assert not status & (ST_RNF | ST_CRC | ST_LOST)
                 assert np.array_equal(data, want[r - 1])
 
 
@@ -98,13 +98,13 @@ def test_1581_write_track_lands_in_d81(image):
     cyl, side = 12, 1
     fill = np.repeat(np.arange(1, mfm.SECTORS + 1, dtype=np.uint8), mfm.SECTOR_BYTES)
     fill = fill.reshape(mfm.SECTORS, -1)
-    plan = mfm.plan_track(mfm.standard_layout(cyl, side, fill))
+    plan = plan_track(mfm.standard_layout(cyl, side, fill))
     assert not plan.writes
     b = vb.Bench(image)
     try:
         b.place(cyl, side)
         status = b.drive.write_track(plan.image)
-        assert not status & (r1581.ST_WP | mfm.ST_LOST)
+        assert not status & (r1581.ST_WP | ST_LOST)
         for r in range(1, mfm.SECTORS + 1):
             assert np.array_equal(b.drive.read_sector(cyl, r)[0], fill[r - 1])
         back = b.image()

@@ -11,9 +11,8 @@ from typing import NamedTuple
 
 import numba
 import numpy as np
-
-from .gcr import SYNC_MIN_BITS, decode_bits, runs_of_ones
-from .sector import (
+from vagrant_moses.images.gcr import SYNC_MIN_BITS, decode_bits, runs_of_ones
+from vagrant_moses.images.sector import (
     DATA_CHECKED_BYTES,
     DATA_GCR_BYTES,
     DATA_ID,

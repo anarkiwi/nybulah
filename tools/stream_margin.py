@@ -16,20 +16,23 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.drive import MECH_BYTE
+from vagrant_moses.images.gcr import bits_per_revolution
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 # pylint: disable=wrong-import-position,wrong-import-order,import-error
-# pylint: disable=protected-access
 from test_stream import rig  # noqa: E402
 
-from nybulah.analysis.gcr import bits_per_revolution  # noqa: E402
-from nybulah.simdisk import Media, sync_track  # noqa: E402
+from nybulah.sim import CIA_1581 as CIA  # noqa: E402
+from nybulah.sim import PA_2MHZ, VIA1, VIA2  # noqa: E402
+from nybulah.simdisk import media, sync_track  # noqa: E402
 
 STREAM_MHZ = 2  # stream.s cycles per microsecond
 MONITOR = 0x0500  # monitor.s origin: SDR writes below it are stream.s's
 SYNC_RUNS = [10, 11, 12, 14, 20, 40, 80, 300, 1500]
+VIA_SPAN = 0x400
 
 
 def labels():
@@ -55,6 +58,65 @@ def labels():
     return [a for a, _ in rows], [n for _, n in rows]
 
 
+def site_of(addrs, names, pc):
+    """The label at or before an instruction's address."""
+    return names[max(bisect.bisect_right(addrs, pc) - 1, 0)]
+
+
+def via_accesses(acc, base, regs, write):
+    """A trace's accesses of a VIA's registers ``regs`` (writes or reads)."""
+    addr = acc["addr"].astype(np.int64)
+    hit = (addr & ~(VIA_SPAN - 1) == base) & np.isin(addr & 0xF, regs)
+    return acc[hit & (acc["write"] == write) & (acc["dummy"] == 0)]
+
+
+def cycle_times(acc, start, cycles):
+    """Media microseconds of drive ``cycles`` from ``start``, ``(cycle, us, hz)`` at
+    the trace's start, the clock following the traced VIA1 PA5 writes."""
+    switch = via_accesses(acc, VIA1, (1, 15), 1)
+    edges = np.r_[start[0], switch["cycle"].astype(np.int64) + 1]
+    mhz = np.r_[start[2] / 1e6, np.where(switch["value"] & PA_2MHZ, 2.0, 1.0)]
+    at = np.r_[start[1], start[1] + np.cumsum(np.diff(edges) / mhz[:-1])]
+    k = np.searchsorted(edges, cycles, "right") - 1
+    return at[k] + (np.asarray(cycles) - edges[k]) / mhz[k]
+
+
+def traced(drive, work):
+    """``(result, trace, start)`` of ``work()`` on the tracing ``drive``; ``start``
+    is ``(cycle, us, hz)`` for :func:`cycle_times`."""
+    drive.take_trace()
+    start = drive.cycles, drive.now_us, drive.hz
+    result = work()
+    return result, drive.take_trace(), start
+
+
+def pcs(tr, cycles):
+    """Address of the instruction making each access at ``cycles``."""
+    inst = tr["inst"]
+    return inst["pc"][np.searchsorted(inst["cycle"], cycles, "right") - 1]
+
+
+def port_reads(tr, start, regs):
+    """``(times, pcs, regs)`` of VIA2 reads of ``regs``, times in stream cycles."""
+    acc = via_accesses(tr["access"], VIA2, regs, 0)
+    cyc = acc["cycle"].astype(np.int64)
+    at = cycle_times(tr["access"], start, cyc) * STREAM_MHZ
+    return at, pcs(tr, cyc), acc["addr"] & 0xF
+
+
+def stream_writes(tr, start):
+    """``(times, pcs, values)`` of stream.s's SDR writes, times in stream cycles."""
+    acc = tr["access"]
+    addr = acc["addr"].astype(np.int64)
+    sdr = (addr & 0xFFF0 == CIA) & (addr & 0xF == 12)
+    acc = acc[sdr & (acc["write"] == 1) & (acc["dummy"] == 0)]
+    cyc = acc["cycle"].astype(np.int64)
+    pc = pcs(tr, cyc)
+    keep = pc < MONITOR
+    at = cycle_times(tr["access"], start, cyc[keep]) * STREAM_MHZ
+    return at, pc[keep], acc["value"][keep]
+
+
 def track(zone, written, kind, phase):
     """Zone's cells at ``written`` rpm: one sync then GCR (index) or random syncs."""
     cells = int(round(bits_per_revolution(zone, written)))
@@ -64,31 +126,6 @@ def track(zone, written, kind, phase):
     else:
         bits = sync_track([40], cells, seed=phase, gaps=(4, 5))
     return np.roll(bits, phase * cells // 7 + phase)
-
-
-def record(cbm, mech):
-    """Hook the drive: byte arrivals, VIA2 port A reads and stream.s SDR writes,
-    in drive cycles at 2 MHz (arrivals while the drive runs at 2 MHz)."""
-    drive, log = cbm.drive, {"arrivals": [], "reads": [], "writes": []}
-    event, read, sdr = mech._event, mech.read, drive.cia.write
-
-    def on_event(j):
-        event(j)
-        if drive.cyc < 1:
-            log["arrivals"].append(mech._time(j + 1) * STREAM_MHZ)
-
-    def on_read(fdc, reg, cycles, pc=-1):
-        if not fdc and reg in (1, 15):
-            log["reads"].append((drive.time(cycles) * STREAM_MHZ, drive.mpu.pc))
-        return read(fdc, reg, cycles, pc)
-
-    def on_sdr(reg, value, c):
-        if reg == 12 and drive.mpu.pc < MONITOR:
-            log["writes"].append((drive.time(c) * STREAM_MHZ, drive.mpu.pc))
-        return sdr(reg, value, c)
-
-    mech._event, mech.read, drive.cia.write = on_event, on_read, on_sdr
-    return log
 
 
 def match(arrivals, reads, events, edges):
@@ -112,22 +149,24 @@ def match(arrivals, reads, events, edges):
 def run(args):
     """(byte period, read sites, lost bytes) of one stream: see :func:`match`."""
     zone, rpm, written, kind, phase = args
-    media = Media({(0, 2): track(zone, written, kind, phase)}, rpm=rpm)
-    cbm, mech, nib = rig(media, halftrack=4)
-    log = record(cbm, mech)
+    _, drive, nib = rig(media({2: track(zone, written, kind, phase)}, rpm=rpm), 4)
     nib.seek(2)
-    for v in log.values():
-        v.clear()
-    nib.stream(2, revolutions=3)
-    first, last = log["writes"][0][0], log["writes"][-1][0]
-    arrivals = [a for a in log["arrivals"] if first <= a <= last]
-    reads = [r for r in log["reads"] if first <= r[0] <= last]
+    _, tr, start = traced(drive, lambda: nib.stream(2, revolutions=3))
+    wt, wpc, _ = stream_writes(tr, start)
+    first, last = wt[0], wt[-1]
+    log = tr["mech"]
+    arrivals = log["t0"][log["kind"] == MECH_BYTE] * STREAM_MHZ
+    arrivals = arrivals[(arrivals >= first) & (arrivals <= last)].tolist()
+    rt, rpc, _ = port_reads(tr, start, (1, 15))
+    keep = (rt >= first) & (rt <= last)
+    reads = list(zip(rt[keep].tolist(), rpc[keep].tolist()))
     events = sorted(
         [(c, "read", pc) for c, pc in reads]
-        + [(c, "write", pc) for c, pc in log["writes"]]
+        + [(c, "write", pc) for c, pc in zip(wt.tolist(), wpc.tolist())]
     )
-    turn = int(media.turns(first / STREAM_MHZ))
-    edges = [media.time_at(k) * STREAM_MHZ for k in range(turn, turn + 5)]
+    turn_us = 60e6 / rpm
+    turn = int(first / STREAM_MHZ // turn_us)
+    edges = [k * turn_us * STREAM_MHZ for k in range(turn, turn + 5)]
     period = float(np.median(np.diff(arrivals))) if len(arrivals) > 1 else 0.0
     return (period, *match(arrivals, reads, events, edges))
 
@@ -148,7 +187,7 @@ def main():
     addrs, names = labels()
 
     def site(pc):
-        return names[max(bisect.bisect_right(addrs, pc - 1) - 1, 0)]
+        return site_of(addrs, names, pc)
 
     jobs = [
         (int(z), args.rpm, args.written_rpm, args.kind, p)

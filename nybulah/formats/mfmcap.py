@@ -7,8 +7,10 @@ import pathlib
 from dataclasses import dataclass, field
 
 import numpy as np
+from vagrant_moses.images import mfm
 
-from ..analysis import mfm
+
+from ..analysis.mfm import decode_ids
 
 VERSION = 1
 MAGIC = "nybulah_mfm"
@@ -76,9 +78,7 @@ class MfmCapture:
         args = {"cylinder": self.cylinder, "side": self.side_select}
         if self.kind == "ids":
             return [
-                mfm.decode_ids(
-                    self.ids, self.id_status, self.id_us, self.index_us, **args
-                )
+                decode_ids(self.ids, self.id_status, self.id_us, self.index_us, **args)
             ]
         return [mfm.decode_track(rev, **args) for rev in self.revolutions()]
 
@@ -177,7 +177,8 @@ class MfmDisk:
 
 def load_disk(path, progress=False):
     """:class:`MfmDisk` of a D81, IMD or capture npz/directory; None otherwise."""
-    from . import d81, imd
+    from vagrant_moses.images import d81
+    from . import imd
 
     path = pathlib.Path(path)
     captures = load_captures(path)

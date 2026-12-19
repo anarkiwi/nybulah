@@ -6,17 +6,17 @@ import json
 import pathlib
 
 import numpy as np
+from vagrant_moses.images import d81, mfm
+from vagrant_moses.images.d64 import write_d64
+from vagrant_moses.images.g64 import write_g64
+from vagrant_moses.images.p64 import write_p64
+from vagrant_moses.images.sector import SectorError
 
 from . import fluxcmd, viz
-from .analysis import mfm
 from .analysis.diskmap import Cls, disk_map, load_thresholds
 from .analysis.mfmmap import mfm_disk_map
-from .analysis.sector import SectorError
-from .formats import assemble, d81, imd, mfmcap
+from .formats import assemble, imd, mfmcap
 from .formats import image as images
-from .formats.d64 import write_d64
-from .formats.g64 import write_g64
-from .formats.p64 import write_p64
 
 WRITERS = {
     ".g64": lambda img, unf: write_g64(images.to_g64(img, True, unf)),
@@ -62,7 +62,8 @@ def mfm_info(disk):
         reads = disk.tracks.get((cyl, head), [])
         _, errors = mfm.best_sectors(reads, cyl, side)
         best = max(tracks, key=lambda t: int(t.sectors["id_ok"].sum()))
-        flags = int(np.bitwise_or.reduce(best.sectors["flags"], initial=0))
+        flags = best.sectors["flags"]
+        flags = int(np.bitwise_or.reduce(flags, initial=0))  # pylint: disable=E1123
         rows.append(
             {
                 "cylinder": cyl,
@@ -87,6 +88,12 @@ def _layout_option(ap):
         choices=sorted(images.LAYOUTS),
         help="flux image track numbering (default: inferred from sector headers)",
     )
+
+
+def _source_target(ap):
+    ap.add_argument("source", type=pathlib.Path)
+    ap.add_argument("target", type=pathlib.Path)
+    _layout_option(ap)
 
 
 def _captures_option(ap):
@@ -120,11 +127,7 @@ class Convert:
 
     NEEDS_ADAPTER = False
 
-    @staticmethod
-    def add_arguments(ap):
-        ap.add_argument("source", type=pathlib.Path)
-        ap.add_argument("target", type=pathlib.Path)
-        _layout_option(ap)
+    add_arguments = staticmethod(_source_target)
 
     @staticmethod
     def execute(args, _cbm=None):
@@ -367,10 +370,8 @@ class Patch:
 
     @staticmethod
     def add_arguments(ap):
-        ap.add_argument("source", type=pathlib.Path)
-        ap.add_argument("target", type=pathlib.Path)
+        _source_target(ap)
         _patch_options(ap)
-        _layout_option(ap)
 
     @staticmethod
     def execute(args, _cbm=None):

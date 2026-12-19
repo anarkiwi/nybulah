@@ -3,152 +3,12 @@
 `nybulah.analysis` and `nybulah.formats` work on raw track data only. They do not
 import any transport code (`monitor`, `opencbm`, `sim`).
 
-## GCR (`nybulah.analysis.gcr`)
-
-Bits are `uint8` arrays holding 0/1, MSB first.
-
-| Function | Purpose |
-|---|---|
-| `to_bits(data)` / `to_bytes(bits)` | Convert between bytes and a bit array |
-| `rotate(bits, offset)` | Rotate a circular track |
-| `encode(data)` / `encode_bits(data)` | Encode bytes 4-to-5 GCR, as bytes or as bits |
-| `decode(gcr)` / `decode_bits(bits)` | Decode 5-to-4 GCR. Returns `(bytes, valid)`; `valid` flags bytes whose codes were legal. Accepts batches. |
-| `runs_of_ones(bits, min_len=10, circular=False)` | Return `(starts, lengths)` of sync runs |
-| `sync_mask(bits, circular=False)` | Per-bit sync membership |
-| `speed_zone(track)`, `sectors_per_track(track)` | Standard 1541 layout per track |
-| `bit_rate(zone)` | 16 MHz / (4·(16−zone)) |
-| `bits_per_revolution(zone, rpm)`, `track_capacity(zone, rpm)` | Track size in bits and in bytes |
-
-## Sectors (`nybulah.analysis.sector`)
-
-- `format_track(track, data, disk_id, errors=None, capacity=None)` lays out a
-  standard DOS track. `errors` maps a sector to a `SectorError`; codes 20, 21,
-  22, 23, 24, 27 and 29 can be reproduced.
-- `decode_track(bits, track, disk_id=None, sectors=None)` returns a
-  `TrackDecode`. `bits` is a circular bit stream or a byte-ready capture. Every
-  header in the stream is tried at any bit alignment, so a capture of more than
-  one revolution holds some sectors twice. Each sector gets the best read found,
-  its error code in D64 error-byte terms, `copies` (headers found for it) and
-  `copy` (which of them, in stream order, was used).
-- `merge_decodes(a, b)` keeps the better read of each sector across two decodes
-  of one track. `header_tracks(bits)` lists the track numbers found in valid
-  headers.
-
-## Captures (`nybulah.analysis.capture`)
-
-A byte-ready capture is not a continuous bit stream. Bytes are framed exactly
-from the end of each sync, but each sync's length is only measured to within
-`SYNC_ERROR_BITS` (±3), so the reconstructed stream can slip by a few bits at
-every sync.
-
-- `capture_bits(data, positions, runs, lead=0)` turns a byte-ready capture back
-  into a bit stream. It inserts the sync ones that were never latched, so each
-  sync's run (the latched trailing ones plus the inserted ones) matches its
-  measured length. `trailing_ones(bits, ends)` counts the latched part.
-- `segments(capture)` splits a capture into sync-delimited `Segments`. It takes
-  `nybulah.nibbler.Capture` or any object with `data`, `positions`, `sync_bits`
-  and `start` (and optionally `valid_bytes` and `sync_error`), such as
-  `ByteCapture`. Segment `k` is a run of framed bytes. It starts at bit
-  `begin[k]` of the restored stream. Its sync run starts at `run[k]`, which is
-  -1 for the unmeasured sync a `start="sync"` capture began after. `content[k]`
-  is the exact number of bits from the segment start to the next sync.
-- `framed_capture(data)` reads a raw track that stores syncs as one bits, such
-  as a nibtools NIB track. These are also byte-ready captures: syncs that end on
-  a byte boundary restart framing. Their whole `0xFF` bytes are dropped, and
-  each run is kept as a sync measured to within ±8 bits (one byte). A run that
-  reaches the end of the buffer is filler.
-
-## Revolution detection (`nybulah.analysis.cycle`)
-
-`find_cycle(x, zone=None, period=None, index_aligned=False, tolerance=None, alpha=1e-3)`
-returns a `Cycle(kind, start, length, match, z, sigma, segments)`. One API
-covers both kinds of input:
-
-- A byte-ready capture is analysed by segment. `zone` defaults to the capture's
-  density. `period` defaults to its index period, when it has one, which
-  narrows the window.
-- A 0/1 array is treated as a continuous stream, for example from flux, P64 or
-  G64. So is a capture with fewer than two syncs.
-
-Both paths start the same way:
-
-1. If sync bits make up most of the capture, it is classed `KILLER`.
-2. Candidates are limited to what is physically possible:
-   `bit_rate(zone) × period × (1 ± tolerance)`. Without a hint, `period` is
-   0.2 s and the tolerance is ±5%. When the period was measured with the 1571
-   index sensor, the tolerance is ±2%.
-
-**Segmented captures.**
-
-1. Pairs of segments `(i, j)` are candidates when their distance (bits between
-   the two sync ends) can be one revolution. Since each sync is within ±`error`
-   bits, the pair's distance must be within `error × (j − i)` of the window.
-2. A shift `P = j − i` scores the bytes that agree at equal offsets, summed over
-   its pairs. Chance agreement is Σf² over the capture's byte histogram. A
-   partial first or last segment is compared over its common prefix.
-3. A shift is rejected if any pair has two checksum-valid headers with
-   different sector, track or ID, or if such a header pair lies at a distance
-   one of the shift's significant pairs could span (their distance bounds
-   overlap). On a uniformly formatted disk, every data block is identical, so
-   a shift a few sectors short of a revolution can score higher than the true
-   period, which an 8 KB capture spans with only a couple of pairs. When one
-   pass missed a sync (two blocks read as one segment), that alias's pairs
-   fall under two segment shifts, and the header pair that contradicts it may
-   sit under only one of them.
-4. The best remaining shift must be significant at family-wise level `alpha`,
-   using a Bonferroni correction over the shifts tried. Otherwise the capture
-   is `UNFORMATTED`.
-5. `length` is the mean distance over the shift's pairs. Pairs whose own
-   agreement is significant are used when there are any. Pairs further than
-   the error bound from the median are dropped; these come from syncs missed
-   in one pass.
-6. `sigma` propagates a uniform ±`error` error per sync over the syncs that
-   the pairs span. `segments` is the period in segments. A length outside the
-   window by more than the one-sided `alpha` quantile of `sigma` is
-   `UNFORMATTED`.
-7. The start is the sync before a valid sector-0 header in any pass, otherwise
-   the longest measured sync.
-8. If the capture is `UNFORMATTED` but some valid header occurs twice, steps
-   1–6 are repeated over the union of all four zones' windows
-   (`any_zone_window`), with Bonferroni over that union. An image's density
-   label need not be the rate its capture was read at.
-9. If no pair of measured syncs can span a revolution, the restored stream is
-   scored bit by bit, as for continuous streams. Bit agreement can come from
-   gap fill alone, so the lag must also be significant for 8-bit words. Their
-   chance agreement is taken from the word frequencies of the two overlapping
-   regions, so a fill that repeats at every lag scores nothing.
-
-**Continuous streams.** One FFT autocorrelation scores every lag by its bit
-agreement above chance, p² + (1−p)². A track is `FORMATTED` only if both of
-these hold:
-
-- the best lag is significant at Bonferroni level `alpha`;
-- most of the overlapping bits repeat.
-
-The start is chosen as for segmented captures.
-
-When `index_aligned=True`, the start is bit 0 of the capture.
-
-`extract_revolution(x, cycle)` cuts out one revolution:
-
-- For a capture, it takes the exact bits between a measured sync and the
-  measured sync nearest one `cycle.length` later, rotated to the start. The
-  length can differ from `cycle.length` within the sync error.
-  `revolution_spans(capture, cycle)` chains these passes into successive whole
-  revolutions, cut inside syncs; unlike stepping `cycle.segments` syncs at a
-  time, it survives a missed sync.
-- For a bit stream, it takes `cycle.length` bits from the start.
-
-`index_align({key: (bits, cycle)})` gives every track a start at its index
-pulse. `header_period(x, zone)` measures the revolution from headers alone,
-without content scoring. It is the shortest in-window segment shift where some
-pair of valid headers is identical and none differ. It returns the length and
-its worst-case error.
-
-Detection needs captures longer than one revolution, and the overlap is what it
-measures. A capture whose overlap holds no header cannot rule out the
-sector-period alias. An index-period hint narrows the window to less than one
-sector.
+The track codecs and image formats come from vagrant-moses (`vagrant_moses.images`,
+documented in its `docs/images.md`): GCR (`gcr`), sectors (`sector`), byte-ready
+captures (`capture`), revolution detection (`cycle`), CRC (`crc`), the MFM media
+codec (`mfm`), the 1541 read circuit (`p64`), the D64, D71, D81, G64, NIB/NB2, NBZ
+and P64 formats, and the conversions between them (`convert`). This page covers
+what nybulah builds on them.
 
 ## GCR faults (`nybulah.analysis.faults`)
 
@@ -196,23 +56,8 @@ captures. It also tests whether faults cluster at 256-byte buffer pages
 
 ## Formats (`nybulah.formats`)
 
-| Format | Read / write | Notes |
-|---|---|---|
-| D64 | `read_d64` / `write_d64` | 35, 40 or 42 tracks, with or without error bytes |
-| G64 | `read_g64` / `write_g64` | v0; half tracks; per-track or per-byte speed zones |
-| NIB / NB2 | `read_nib(buf, nb2=False)` / `write_nib` | Density flags are kept; entries come from the header table |
-
-The other formats and the `DiskImage` API: [formats.md](formats.md).
-
-Conversions (`nybulah.formats.convert`), with tqdm progress:
-
-- `nib_to_g64(image, period=None, index_aligned=False)` trims each track to one
-  revolution, found per segment of its `framed_capture`. For NB2 it keeps the
-  pass with the fewest sector errors, then the strongest match. Every track is
-  written. An unformatted track is kept as its capture cut to the nominal
-  length, and its halftrack is appended to the optional `unformatted` list.
-- `g64_to_d64(image)` decodes sectors and writes error bytes.
-- `d64_to_g64(image)` writes standard formatting.
+`nybulah.formats` loads any image or capture into a `DiskImage` and converts
+between them; the formats and the `DiskImage` API are in [formats.md](formats.md).
 
 `nybulah.analysis.synth.simulate_capture` generates multi-revolution bit
 streams with a chosen start, bit noise and weak regions. `byte_capture` turns
@@ -337,7 +182,7 @@ to times. What is measured depends on the source:
 | other bit sources (NIB, G64, D64, TS-only and streamed captures) | decoded bits | one revolution in 200 ms (300 rpm) | `track` |
 
 A bit-source transition sits at the start of its cell, where the read circuit
-(`analysis.flux`) restarts its cell counter. Angle 0 is the index where there
+(`vagrant_moses.images.p64`) restarts its cell counter. Angle 0 is the index where there
 is one; other tracks are rotated like the disk map, the sync before sector 0
 at 0, and later revolutions follow it through their paired syncs.
 
@@ -388,6 +233,12 @@ channel statistics at its known angles.
 
 ## MFM tracks (`nybulah.analysis.mfm`)
 
+The media codec (`find_marks`, `decode_track`, `encode_track`, `standard_layout`,
+`best_sectors`, the records, `physical`/`logical`) is `vagrant_moses.images.mfm`;
+`nybulah.analysis.mfm` keeps the WD177x side (`read_track_view`, `false_syncs`,
+`decode_ids`, `decode_reads`, `status_error`, `wd_write_track`, `wd_write_sector`,
+`plan_track`, `rle`, `compare_revolutions`).
+
 The 1581 records MFM through a WD1772. Sources: WD1772 datasheet (J.L. Guerin
 edit v1.3), and the 1581 DOS 318045-01 sources `mrout.src` (`fmtrk`),
 `dskint.src` (`psetdef`), `burstc.src` (`nsecks`) and `msub.src` (`trans_ts`,
@@ -397,7 +248,7 @@ edit v1.3), and the 1581 DOS 318045-01 sources `mrout.src` (`fmtrk`),
 `mark` flags A1*/C2* bytes written without a clock. Read Track output carries
 no `mark`. The WD resynchronises on every A1*/C2*, so the first sync byte may
 come out misframed. `read_track_view` gives the bytes and end cells Read Track
-delivers for a revolution of media (`simwd` follows it): a byte per 16 cells,
+delivers for a revolution of media (vagrant-moses's WD follows it): a byte per 16 cells,
 the count restarting at every $4489/$5224 sync word at any cell phase; a sync
 `SYNC_BYTE_CELLS` (7) or more cells after the last restart delivers the data
 bits at the old phase, so in phase the C2 pattern across $00 A1* reads $14
@@ -409,7 +260,7 @@ belongs to that ID (the Read Sector window).
 
 **Fields.** An ID field is the mark, C, H, R, N and the CRC. A data field is
 the mark, 128 << (N & 3) bytes and the CRC. Both CRCs are CRC-16-CCITT preset
-to that of three A1 (`crc.SYNC3` = $CDB4). The records (`SECTOR_DTYPE`) hold:
+to that of three A1 (`vagrant_moses.images.crc.SYNC3` = $CDB4). The records (`SECTOR_DTYPE`) hold:
 
 - positions, the ID fields and the data size;
 - CRC results;

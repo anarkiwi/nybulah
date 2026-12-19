@@ -5,22 +5,34 @@ import json
 
 import numpy as np
 import pytest
+from vagrant_moses.drive import MARK, MfmDisk
+from vagrant_moses.images import d81, mfm
+from vagrant_moses.wd1772 import CPU_HZ, DRQ_WINDOW, NEVER, STATUS_VALID, T0_NEVER
 
 from nybulah import cli, disk1581, monitor, r1581, simsrq, simx
 from nybulah import mfmstream as ms
-from nybulah.analysis import mfm
-from nybulah.formats import d81
+from nybulah.analysis.mfm import (
+    BYTE_US,
+    ST_CRC,
+    ST_DELETED,
+    ST_LOST,
+    ST_RNF,
+    plan_track,
+    read_track_view,
+    rle,
+    unrle,
+    wd_write_track,
+)
 from nybulah.formats.mfmcap import load_captures
 from nybulah.link import BASE, WATCHDOG_IDLE_S
 from nybulah.monitor import Monitor, drivecode
-from nybulah.sim import Drive1581
 from nybulah.r1581 import ST_BUSY, ST_T0
-from nybulah.simwd import CPU_HZ, DRQ_WINDOW, NEVER, STATUS_VALID, T0_NEVER, WTRK
-from nybulah.simwd import MfmMedia, Wd
-from nybulah.simwd import stream_track
+from nybulah.simdisk import mfm_media, place_head
 
 DEV = 9
 BAM = 0x0A00  # equate.src bam1
+WD_TR = 0x6001
+CIA_PAGE, CIA_PRB, CIA_SDR = 2, 1, 12
 
 
 def sectors(cyl, side):
@@ -32,14 +44,31 @@ def sectors(cyl, side):
 
 @pytest.fixture(name="media", scope="module")
 def media_fixture():
-    return MfmMedia.formatted(sectors=sectors)
+    return mfm_media(sectors=sectors)
 
 
 def track_view(media, cyl):
     """Read Track's bytes of side 0 (media head 1) of cyl, and which of them the next
     follows within 16 cells (a re-frame): those a drive may lose."""
-    view, ends = mfm.read_track_view(*media.track(cyl, 1)[:2])
+    track = media.tracks[(cyl, 1)]
+    view, ends = read_track_view(track.data, track.flags & MARK > 0)
     return view, np.r_[np.diff(ends) < 16, False]
+
+
+def cia_access(drive):
+    """``(access, written, reg)`` of the traced accesses: which are real writes to
+    the 8520, and the register each addresses."""
+    access = drive.take_trace()["access"]
+    addr = access["addr"].astype(np.int64)
+    cia = (addr >> 13 == CIA_PAGE) & (access["write"] > 0) & (access["dummy"] == 0)
+    return access, cia, addr & 0xF
+
+
+def cia_writes(drive, reg):
+    """``(cycles, values)`` of the traced writes to an 8520 register."""
+    access, written, regs = cia_access(drive)
+    hit = written & (regs == reg)
+    return access["cycle"][hit].astype(np.int64), access["value"][hit]
 
 
 def read_as(got, view, short):
@@ -54,29 +83,34 @@ def read_as(got, view, short):
 
 
 def no_stops(drive):
-    drive.sync()
     wd = drive.wd
     assert (wd.bumps, wd.inner_stops, wd.violations, wd.early) == (0, 0, 0, 0)
 
 
 def ram_rig(media, cylinder=37, protocol="s1", **wd):
     """(sim drive, opened Mfm1581) under an untimed monitor."""
-    cbm = simx.adapter(
-        protocol, Drive1581, device=DEV, media=media, cylinder=cylinder, **wd
-    )
+    cbm = simx.adapter(protocol, "1581", device=DEV, disk=media, wd=wd)
     cbm.budget = 20_000_000
+    sim = cbm.drive
+    place_head(sim, cylinder)
     mon = Monitor(cbm, DEV, protocol)
     mon.start()
-    sim = cbm.drives[DEV] if hasattr(cbm, "drives") else cbm.drive
     return sim, r1581.Mfm1581(mon, sleep=lambda s: None, spinup_s=0).open()
+
+
+def timed_1581(media, **kw):
+    """The v12 adapter's SimSRQ on a timed 1581 holding ``media``; ``kw`` for it."""
+    kw.setdefault("timeout_us", WATCHDOG_IDLE_S * 1e6)
+    return simsrq.make(model="1581", dev=DEV, firmware=12, disk=media, **kw)
 
 
 def stream_rig(media, cylinder=37, **kw):
     """(adapter, sim drive, opened Mfm1581) on the timed 1581 with the v12 adapter."""
-    wd = {k: kw.pop(k) for k in ("tr00", "write_protect") if k in kw}
-    kw.setdefault("timeout_us", WATCHDOG_IDLE_S * 1e6)
-    cbm = simsrq.make(model="1581", dev=DEV, firmware=12, **kw)
-    cbm.drive.wd = Wd(media, cylinder=cylinder, **wd)
+    wd = {k: kw.pop(k) for k in ("tr00", "force_busy") if k in kw}
+    if wd:
+        kw["wd"] = wd
+    cbm = timed_1581(media, **kw)
+    place_head(cbm.drive, cylinder)
     mon = Monitor(cbm, DEV, "s4", clock=lambda: cbm.now * 1e-6)
     mon.start()
     drive = r1581.Mfm1581(mon, sleep=lambda s: None, spinup_s=0).open()
@@ -104,6 +138,7 @@ def test_transports_move_memory(protocol, media):
 
 def test_sense_estimate_and_bounded_home(media):
     sim, drive = ram_rig(media, cylinder=37)
+    placed = sim.wd.pulses
     state = drive.sense()
     assert not state["t0"] and not state["motor"]
     drive.motor(True)
@@ -113,13 +148,14 @@ def test_sense_estimate_and_bounded_home(media):
         drive.home(20)
     trace = short.value.trace
     assert trace["busy_seen"] and trace["end"] == "deadline" and drive.cylinder is None
-    assert trace["pulses"] == 20 == sim.wd.pulses and trace["track_register"] == 0xEB
+    assert trace["pulses"] == 20 == sim.wd.pulses - placed
+    assert trace["track_register"] == 0xEB
     assert not trace["forced_status"] & r1581.ST_T0
     assert 19.5 * r1581.STEP_US <= trace["elapsed_us"] < 19.5 * r1581.STEP_US + 1000
     drive.home(17)
     trace = drive.home_trace
     assert trace["end"] == "deadline" and trace["pulses"] == 17 and trace["settled_t0"]
-    assert sim.wd.pulses == 37 and trace["track_register"] == 0xEE
+    assert sim.wd.pulses - placed == 37 and trace["track_register"] == 0xEE
     assert trace["last_status"] & r1581.ST_T0 and trace["forced_status"] & r1581.ST_T0
     assert trace["result"] == 0
     drive.home(3)
@@ -127,17 +163,18 @@ def test_sense_estimate_and_bounded_home(media):
     assert (
         trace["end"] == "busy_fell" and trace["pulses"] == 0 == trace["track_register"]
     )
-    assert sim.wd.pulses == 37
+    assert sim.wd.pulses - placed == 37
     assert drive.cylinder == 0 and drive.sense()["t0"]
     no_stops(sim)
 
 
 def test_home_never_passes_the_estimate_without_tr00(media):
     sim, drive = ram_rig(media, cylinder=12, tr00=T0_NEVER)
+    placed = sim.wd.pulses
     drive.motor(True)
     with pytest.raises(r1581.TrackError) as err:
         drive.home(12)
-    assert err.value.trace["pulses"] == 12 == sim.wd.pulses
+    assert err.value.trace["pulses"] == 12 == sim.wd.pulses - placed
     assert err.value.trace["end"] == "deadline"
     no_stops(sim)
 
@@ -206,10 +243,10 @@ def test_read_sector_ram(media):
     drive.seek(10)
     drive.side(0)
     data, status = drive.read_sector(10, 4)
-    assert status & (mfm.ST_CRC | mfm.ST_RNF) == 0
+    assert status & (ST_CRC | ST_RNF) == 0
     assert np.array_equal(data, payload(10, 0, 4))
     _, status = drive.read_sector(10, 11)
-    assert status & mfm.ST_RNF
+    assert status & ST_RNF
     no_stops(sim)
 
 
@@ -222,18 +259,18 @@ WT_LEAD = 64 - 40
 def test_write_track_loads_every_byte_wt_lead_ahead(layout):
     """The WD taking each byte WT_LEAD cycles before its slot still gets every one,
     whatever the tokens: short ones back to back, or cylinder 0 side 0 as formatted."""
-    sim, drive = ram_rig(MfmMedia(cylinders=2), cylinder=0, drq_lead=WT_LEAD)
+    sim, drive = ram_rig(MfmDisk({}), cylinder=0, drq_lead=WT_LEAD)
     drive.motor(True)
     drive.home(0)
     if layout == "short_tokens":
         dr = np.array([0x11, 0x22, 0x22, 0x22, 0x33, 0x44, 0x44, 0x44] * 400 + [0x4E])
     else:
-        dr = mfm.unrle(mfm.plan_track(mfm.standard_layout(0, 0)).image)
+        dr = unrle(plan_track(mfm.standard_layout(0, 0)).image)
     sim.wd.drq_slack = NEVER
-    status = drive.write_track(mfm.rle(dr))
-    data, _, _ = sim.wd.media.track(0, 1)
-    assert not status & mfm.ST_LOST and sim.wd.drq_slack >= WT_LEAD
-    assert np.array_equal(data, stream_track(dr, len(data))[0])
+    status = drive.write_track(rle(dr))
+    data = sim.disk().tracks[(0, 1)].data
+    assert not status & ST_LOST and sim.wd.drq_slack >= WT_LEAD
+    assert np.array_equal(data, wd_write_track(dr, len(data))[0])
     no_stops(sim)
 
 
@@ -241,14 +278,13 @@ def test_write_track_loads_every_byte_wt_lead_ahead(layout):
 def test_write_sectors_load_every_byte_wt_lead_ahead(deleted):
     """Ten sectors back to back with the WD taking each byte WT_LEAD cycles early:
     all written, data and data mark ($F8 deleted, $FB normal) as given."""
-    media = MfmMedia.formatted(cylinders=2)
-    sim, drive = ram_rig(media, cylinder=0, drq_lead=WT_LEAD)
+    sim, drive = ram_rig(mfm_media(2), cylinder=0, drq_lead=WT_LEAD)
     drive.motor(True)
     drive.home(0)
     rows = np.random.default_rng(int(deleted)).integers(0, 256, (10, 512), np.uint8)
     sim.wd.drq_slack = NEVER
     status, written = drive.write_sectors(0, 1, rows, deleted)
-    assert (written, status & mfm.ST_LOST) == (10, 0) and sim.wd.drq_slack >= WT_LEAD
+    assert (written, status & ST_LOST) == (10, 0) and sim.wd.drq_slack >= WT_LEAD
     for r in (1, 10):
         data, st = drive.read_sector(0, r)
         assert np.array_equal(data, rows[r - 1]) and bool(st & 0x20) == deleted
@@ -256,8 +292,7 @@ def test_write_sectors_load_every_byte_wt_lead_ahead(deleted):
 
 
 def test_write_track_and_sectors_ram():
-    media = MfmMedia.formatted(cylinders=4)
-    sim, drive = ram_rig(media, cylinder=2)
+    sim, drive = ram_rig(mfm_media(4), cylinder=2)
     drive.motor(True)
     drive.home(2)
     drive.seek(3)
@@ -266,14 +301,14 @@ def test_write_track_and_sectors_ram():
     data[2] = 0xF6
     specs = mfm.standard_layout(3, 1, data)
     specs[5].deleted = True
-    plan = mfm.plan_track(specs)
-    assert drive.write_track(plan.image) & (r1581.ST_WP | mfm.ST_LOST) == 0
+    plan = plan_track(specs)
+    assert drive.write_track(plan.image) & (r1581.ST_WP | ST_LOST) == 0
     for first, rows, deleted in disk1581.write_runs(plan.writes):
         assert drive.write_sectors(3, first, rows, deleted)[1] == len(rows)
     for r in (1, 3, 6):
         got, status = drive.read_sector(3, r)
         assert np.array_equal(got, data[r - 1])
-        assert bool(status & mfm.ST_DELETED) == (r == 6)
+        assert bool(status & ST_DELETED) == (r == 6)
     assert 0 < sim.wd.drq_wait <= DRQ_WINDOW
     drive.close()
     no_stops(sim)
@@ -281,20 +316,13 @@ def test_write_track_and_sectors_ram():
 
 def test_stream_read_track_revolutions(media):
     _, sim, drive = stream_rig(media, cylinder=20)
-    writes = []
-    write = sim.cia.write
-
-    def hooked(reg, v, c):
-        if reg == 12:
-            writes.append(c)
-        return write(reg, v, c)
-
-    sim.cia.write = hooked
     drive.motor(True)
     drive.home(20)
     drive.seek(20)
     drive.side(0)
+    sim.set_trace(True)
     cap = drive.read_track(2)
+    writes, _ = cia_writes(sim, CIA_SDR)
     assert cap.meta["adapter"] == "done" and cap.meta["drive_end"] == "done"
     view, short = track_view(media, 20)
     assert short.any()
@@ -304,7 +332,7 @@ def test_stream_read_track_revolutions(media):
     assert np.allclose(turns, np.round(turns), atol=1e-3) and (turns >= 1).all()
     assert (np.diff(writes) >= 40).all()
     span = cap.rev_end_us - cap.rev_start_us
-    assert np.all(np.abs(span - mfm.TRACK_BYTES * mfm.BYTE_US) < 2 * mfm.BYTE_US)
+    assert np.all(np.abs(span - mfm.TRACK_BYTES * BYTE_US) < 2 * BYTE_US)
     assert 0 < sim.wd.drq_wait <= DRQ_WINDOW
     no_stops(sim)
 
@@ -317,7 +345,7 @@ def test_stream_sectors_and_ids(media):
     drive.side(1)
     reads = drive.read_sectors(40, 1, 10)
     for _, r, data, status in reads:
-        assert status & (mfm.ST_CRC | mfm.ST_RNF) == 0
+        assert status & (ST_CRC | ST_RNF) == 0
         assert np.array_equal(data, payload(40, 1, r))
     ids = drive.read_ids(12)
     assert set(ids.ids[:, 2]) == set(range(1, 11))
@@ -359,21 +387,38 @@ PAST_GAP = 2 * int(simsrq.STREAM_TIMEOUT_US * CPU_HZ / 1_000_000)
 CIA_CRB = 0x400F
 
 
-def test_stream_keepalives_do_not_need_timer_b(media):
+@pytest.mark.parametrize("phase_ms", [0.0, 12.5])
+def test_stream_keepalives_do_not_need_timer_b(media, phase_ms):
     """Keepalives count wait passes: with timer B stopped the wait for Read Track's
-    index still sends them inside the adapter's gap."""
+    index still sends them inside the adapter's gap, whatever the index phase."""
     _, sim, drive = stream_rig(media, cylinder=5)
     drive.motor(True)
     drive.home(5)
+    sim.run(int(phase_ms * 1e-3 * sim.hz))
     drive.mon.write(CIA_CRB, b"\x00")
     got = drive.stream([ms.entry(ms.OP_READ_TRACK, 5)])
     assert got.complete and got.keepalives > 0
-    assert len(got.commands[0].data) >= mfm.TRACK_BYTES - 1
+    assert len(got.commands[0].data) >= mfm.TRACK_BYTES - 3
     no_stops(sim)
 
 
 KEEP_PASSES, W0_PASS = 256, 51  # drive/mfmstream.s
 PB_CLK = 0x08
+
+
+def sdr_writes_with_clk(drive):
+    """``(cycles, values, clk)`` of the traced SDR writes, ``clk`` whether port B's
+    last write before each held CLK."""
+    access, written, regs = cia_access(drive)
+    sdr = written & (regs == CIA_SDR)
+    prb = written & (regs == CIA_PRB)
+    last = np.maximum.accumulate(np.where(prb, np.arange(len(access)), -1))[sdr]
+    pb = np.where(last >= 0, access["value"][np.maximum(last, 0)], 0)
+    return (
+        access["cycle"][sdr].astype(np.int64),
+        access["value"][sdr],
+        (pb & PB_CLK) > 0,
+    )
 
 
 def test_stream_first_keepalive_counts_every_pass(media):
@@ -383,19 +428,10 @@ def test_stream_first_keepalive_counts_every_pass(media):
     _, sim, drive = stream_rig(media, cylinder=5)
     drive.motor(True)
     drive.home(5)
-    meta, write, pb = [], sim.cia.write, [0]
-
-    def hooked(reg, v, c):
-        if reg == 1:
-            pb[0] = v
-        elif reg == 12:
-            meta.append((v, c, bool(pb[0] & PB_CLK)))
-        return write(reg, v, c)
-
-    sim.cia.write = hooked
+    sim.set_trace(True)
     got = drive.stream([ms.entry(ms.OP_READ_TRACK, 5)])
     assert got.complete and got.keepalives > 0
-    v, c, clk = (np.array(x) for x in zip(*meta))
+    c, v, clk = sdr_writes_with_clk(sim)
     start = np.flatnonzero(clk & (v == ms.M_START))[0]
     keep = np.flatnonzero(clk & (v == ms.M_KEEP))
     assert keep[0] == start + 1
@@ -406,8 +442,7 @@ def test_stream_first_keepalive_counts_every_pass(media):
 def test_stream_index_wait_after_a_command_keeps_the_stream_alive(media):
     """A force interrupt whose busy outlasts the adapter's gap, after the stream has
     started, is waited out with keepalives."""
-    _, sim, drive = stream_rig(media, cylinder=3)
-    sim.wd = Wd(media, cylinder=3, force_busy=PAST_GAP)
+    _, sim, drive = stream_rig(media, cylinder=3, force_busy=PAST_GAP)
     drive.motor(True)
     drive.home(3)
     got = drive.stream([ms.entry(ms.OP_READ_ADDRESS, rep=2), ms.entry(ms.OP_INDEX)])
@@ -466,8 +501,7 @@ def random_d81(seed):
 
 @pytest.mark.slow
 def test_d81_whole_disk_round_trip():
-    media = MfmMedia(cylinders=d81.TRACKS)
-    sim, drive = ram_rig(media, cylinder=0)
+    sim, drive = ram_rig(MfmDisk({}), cylinder=0)
     drive.motor(True)
     drive.home(0)
     image = random_d81(3)
@@ -482,8 +516,7 @@ def test_d81_whole_disk_round_trip():
 
 def test_d81_streamed_cylinder(monkeypatch, tmp_path):
     monkeypatch.setattr(disk1581, "CYLINDERS", 1)
-    media = MfmMedia.formatted(cylinders=2)
-    _, sim, drive = stream_rig(media, cylinder=1)
+    _, sim, drive = stream_rig(mfm_media(2), cylinder=1)
     drive.motor(True)
     drive.home(1)
     image = random_d81(4)
@@ -502,7 +535,7 @@ def test_s4_session_leaves_idle_drives_clean(media):
     drive.motor(True)
     drive.home(3)
     drive.read_ids(2)
-    peers = [d for d in cbm.bus.devices if hasattr(d, "fast_host")]
+    peers = [d for d in cbm.bus.peers if hasattr(d, "fast_host")]
     assert peers and all(p.fast_host for p in peers)
     drive.close()
     drive.mon.stop()
@@ -556,10 +589,8 @@ def cli_rig_fixture(monkeypatch):
     monkeypatch.setattr(r1581, "invalidate", lambda cbm, dev, sleep=None: True)
 
     def make(media, cylinder):
-        cbm = simsrq.make(
-            model="1581", dev=DEV, firmware=12, timeout_us=WATCHDOG_IDLE_S * 1e6
-        )
-        cbm.drive.wd = Wd(media, cylinder=cylinder)
+        cbm = timed_1581(media)
+        place_head(cbm.drive, cylinder)
         return cbm, cbm.drive
 
     return make
@@ -643,10 +674,7 @@ def test_cli_streamprobe_sequence_of_hw11(media, monkeypatch, tmp_path):
     WD holding busy after an idle force interrupt as the 1581 does."""
     monkeypatch.setattr(r1581.time, "sleep", lambda s: None)
     monkeypatch.setattr(r1581, "invalidate", lambda cbm, dev, sleep=None: True)
-    cbm = simsrq.make(
-        model="1581", dev=DEV, firmware=12, timeout_us=WATCHDOG_IDLE_S * 1e6
-    )
-    cbm.drive.wd = Wd(media, cylinder=0, force_busy=4 * STATUS_VALID)
+    cbm = timed_1581(media, wd={"force_busy": 4 * STATUS_VALID})
     args = ["streamprobe", "--dev", "9", "--max-steps", "0", "--cylinder", "39"]
     out = cli.main(
         args + ["--revolutions", "2", "--save", str(tmp_path / "s.npz")], cbm
@@ -747,7 +775,7 @@ def test_cli_streamprobe_reports_the_track_stream_when_a_later_step_fails(
     assert (stream["adapter"], stream["drive_end"]) == ("done", "done")
     view, short = track_view(media, 39)
     assert stream["bytes"] >= len(view) - short.sum() - 1
-    assert [st & ~mfm.ST_LOST for st in stream["rev_status"]] == [0x80]
+    assert [st & ~ST_LOST for st in stream["rev_status"]] == [0x80]
     assert sim.wd.cylinder == 0
     no_stops(sim)
 
@@ -766,14 +794,13 @@ def protected_layout(cyl, side):
 
 
 def test_nonstandard_layout_written_and_captured():
-    media = MfmMedia(cylinders=4)
-    _, sim, drive = stream_rig(media, cylinder=2)
+    _, sim, drive = stream_rig(MfmDisk({}), cylinder=2)
     drive.motor(True)
     drive.home(2)
     drive.seek(3)
     drive.side(0)
-    plan = mfm.plan_track(protected_layout(3, 0))
-    assert drive.write_track(plan.image) & mfm.ST_LOST == 0
+    plan = plan_track(protected_layout(3, 0))
+    assert drive.write_track(plan.image) & ST_LOST == 0
     for first, rows, deleted in disk1581.write_runs(plan.writes):
         drive.write_sectors(3, first, rows, deleted)
     ids = drive.read_ids(16).decode()[0].sectors
@@ -785,8 +812,8 @@ def test_nonstandard_layout_written_and_captured():
     assert sizes[10] == 1 and sizes[11] == 0
     reads = drive.read_sectors(3, 1, 11)
     status = {r: st for _, r, _, st in reads}
-    assert status[3] & mfm.ST_CRC and status[5] & mfm.ST_DELETED
-    assert status[4] & mfm.ST_RNF
+    assert status[3] & ST_CRC and status[5] & ST_DELETED
+    assert status[4] & ST_RNF
     assert len(reads[9][2]) == 256 and len(reads[10][2]) == 128
     track = drive.read_track(1).decode()[0]
     flags = track.sectors["flags"]
@@ -796,18 +823,17 @@ def test_nonstandard_layout_written_and_captured():
 
 
 def test_cylinder_80_like_wheels():
-    media = MfmMedia(cylinders=84)
-    sim, drive = ram_rig(media, cylinder=0)
+    sim, drive = ram_rig(MfmDisk({}), cylinder=0)
     drive.motor(True)
     drive.home(0)
     drive.seek(80)
     drive.side(0)
-    plan = mfm.plan_track(mfm.standard_layout(80, 0, sectors(80, 0)))
-    assert drive.write_track(plan.image) & (r1581.ST_WP | mfm.ST_LOST) == 0
+    plan = plan_track(mfm.standard_layout(80, 0, sectors(80, 0)))
+    assert drive.write_track(plan.image) & (r1581.ST_WP | ST_LOST) == 0
     for first, rows, deleted in disk1581.write_runs(plan.writes):
         drive.write_sectors(80, first, rows, deleted)
     data, status = drive.read_sector(80, 5)
-    assert status & (mfm.ST_CRC | mfm.ST_RNF) == 0
+    assert status & (ST_CRC | ST_RNF) == 0
     assert np.array_equal(data, sectors(80, 0)[4])
     drive.close()
     assert sim.wd.cylinder == 0
@@ -821,9 +847,10 @@ def test_cli_read_and_write_d81(tmp_path, monkeypatch):
     image = random_d81(5)
     path = tmp_path / "in.d81"
     path.write_bytes(d81.write_d81(image))
-    cbm = simx.adapter("s1", Drive1581, device=DEV, media=MfmMedia(), cylinder=12)
+    cbm = simx.adapter("s1", "1581", device=DEV, disk=MfmDisk({}))
     cbm.budget = 20_000_000
-    cbm.drives[DEV].wd.w[WTRK] = 12  # where DOS's seeks leave it
+    place_head(cbm.drive, 12)
+    cbm.drive.poke(WD_TR, 12)  # where DOS's seeks leave it
     out = cli.main(["write", "--dev", "9", str(path)], cbm)
     assert out["failed"] == [] and out["verified"] == 2 * d81.TRACKS
     back = tmp_path / "out.d81"

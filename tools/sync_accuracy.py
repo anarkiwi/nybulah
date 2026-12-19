@@ -14,12 +14,12 @@ import os
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.gcr import bits_per_revolution
 
-from nybulah.analysis.gcr import bits_per_revolution
 from nybulah.nibbler import Nibbler
-from nybulah.simdisk import Media, disk_drive, log_bytes, sync_track
+from nybulah.sim import make
+from nybulah.simdisk import log_bytes, media, sync_track, true_syncs
 from nybulah.simhost import SimMonitor
-from nybulah.simdisk import true_syncs
 
 RUNS = list(range(10, 21)) + [24, 28, 32, 40, 48, 64, 80, 100, 128, 200, 255, 256]
 RUNS += [300, 400, 500, 640, 800, 1000]
@@ -30,17 +30,18 @@ def capture_case(model, zone, rpm, wander, start, seed):
     """One capture, whether it lost a byte, and the true syncs in it."""
     cells = int(round(bits_per_revolution(zone)))
     track = sync_track(RUNS * 2, cells, seed=seed, gaps=(1, 24))
-    media = Media({(0, HALFTRACK[zone]): track}, rpm=rpm, wander=(wander, 2.0))
-    drive = disk_drive(model, media)
+    disk = media({HALFTRACK[zone]: track}, rpm=rpm, wander=(wander, 2.0))
+    drive = make(model, disk)
     nib = Nibbler(
         SimMonitor(drive), model, stepms=1, settle_ms=1, spinup_s=0, sleep=lambda s: 0
     ).open()
     nib.halftrack = 36
-    drive.mech.log = []
+    drive.set_trace(True)
     cap = nib.capture(HALFTRACK[zone], density=zone, start=start)
-    stream, _ = log_bytes(drive.mech.log)
+    log = drive.take_trace()["mech"]
+    stream, _ = log_bytes(log)
     lost = stream.find(cap.data.tobytes()) < 0
-    pos, runs = true_syncs(drive.mech.log, cap.data) if not lost else ([], [])
+    pos, runs = true_syncs(log, cap.data) if not lost else ([], [])
     return cap, lost, np.asarray(pos), np.asarray(runs)
 
 

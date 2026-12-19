@@ -1,13 +1,14 @@
 import numpy as np
 import pytest
+from vagrant_moses.images import G64, G64Track
+from vagrant_moses.images.gcr import encode, runs_of_ones, to_bits, to_bytes
+from vagrant_moses.images.sector import SectorError, decode_track
 
 from nybulah import disk, rawdisk
-from nybulah.analysis.gcr import encode, runs_of_ones, to_bits, to_bytes
 from nybulah.analysis.regions import agreement, canonical
-from nybulah.analysis.sector import SectorError, decode_track
-from nybulah.formats import G64, G64Track
 from nybulah.formats.image import load, to_g64
 from nybulah.nibbler import TrackError
+from nybulah.simdisk import track_cells
 
 FILL = 0x52
 
@@ -115,7 +116,7 @@ def test_raw_round_trip(make_rig, g64, tmp_path):
     report = rawdisk.write_g64(nib, image, progress=False)
     assert [t["attempts"] for t in report["tracks"]] == [1] * 5
     assert report["tracks"][1]["trimmed"] > 0 and not disk.failed(report)
-    media = {k: drive.mech.media.tracks[(0, k)] for k in image.tracks}
+    media = {k: track_cells(drive, k) for k in image.tracks}
     assert all(contains(media[4], to_bits(b)) for b in blocks)
     assert media[6].all() and contains(media[8], to_bits(nosync))
     jobs = [j for j in rawdisk.raw_jobs(24) if j.key in (2, 4, 6, 48)]
@@ -134,9 +135,17 @@ def test_raw_round_trip(make_rig, g64, tmp_path):
 
 def test_verify_catches_corrupt_write(make_rig, g64):
     drive, nib = make_rig("1541")
-    drive.mech.corrupt = lambda key, cell, bit: (
-        bit ^ 1 if key == (0, 4) and 3000 <= cell < 3008 else bit
-    )
+    write_track = nib.write_track
+
+    def corrupting(halftrack, *args, **kw):
+        out = write_track(halftrack, *args, **kw)
+        if halftrack == 4:
+            track = drive.disk().tracks[(0, 4)]
+            track.cells[3000:3008] ^= 1
+            drive.set_track((0, 4), track)
+        return out
+
+    nib.write_track = corrupting
     image = G64({2: G64Track(g64.tracks[2].data, 3), 4: G64Track(g64.tracks[4].data)})
     report = rawdisk.write_g64(nib, image, retries=1, progress=False)
     assert disk.failed(report) == [
@@ -160,7 +169,7 @@ def test_align_index_reproduces_track_starts(make_rig, g64, tmp_path):
     starts = []
     for key in keys:
         density, payload, _, _ = rawdisk.plan(image.tracks[key], cells0, True)
-        media = drive.mech.media.tracks[(key >> 7, key & 0x7F)]
+        media = track_cells(drive, key & 0x7F, key >> 7)
         head = to_bits(payload[:64])
         window = media[: 2 * rawdisk.ALIGN_BITS + len(head)]
         hits = np.lib.stride_tricks.sliding_window_view(window, len(head))
@@ -183,7 +192,7 @@ def test_refusals(make_rig, g64):
         rawdisk.write_g64(nib, G64({3: image.tracks[2]}), progress=False)
     with pytest.raises(ValueError, match="G71"):
         rawdisk.read_g64(nib, 35, (0, 1))
-    assert not drive.mech.media.tracks
+    assert not drive.disk().tracks
 
 
 def test_verify_catches_a_misaligned_write(make_rig, g64):

@@ -141,7 +141,7 @@ xsbyte: WDRESET
         adc xsum2
         sta xsum2
         lda #$00
-        sta IEC                         ; REL    t=69
+        sta IEC                         ; REL    t=71
         iny
         bne xsnext
         inc ptr+1

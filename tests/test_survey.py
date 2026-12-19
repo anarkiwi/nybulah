@@ -6,11 +6,10 @@ import zipfile
 
 import numpy as np
 import pytest
-
-from nybulah import cli, scenarios, survey
-from nybulah.analysis import gcr, regions
-from nybulah.analysis.cycle import TrackKind
-from nybulah.analysis.sector import (
+from vagrant_moses.images import Nib, NibEntry, gcr, write_g64, write_nib
+from vagrant_moses.images.cycle import TrackKind
+from vagrant_moses.images.nib import NIB_TRACK
+from vagrant_moses.images.sector import (
     GAP_BYTE,
     HEADER_GAP_BYTES,
     HEADER_GCR_BYTES,
@@ -19,9 +18,11 @@ from nybulah.analysis.sector import (
     SectorError,
     format_track,
 )
+
+from nybulah import cli, scenarios, survey
+from nybulah.analysis import regions
 from nybulah.analysis.synth import byte_capture, simulate_capture
-from nybulah.formats import Nib, NibEntry, loads, to_g64, write_g64, write_nib
-from nybulah.formats.nib import NIB_TRACK
+from nybulah.formats import loads, to_g64
 
 DISK_ID = b"AB"
 BAM_ID = b"XY"

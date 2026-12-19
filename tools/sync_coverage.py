@@ -6,28 +6,27 @@ in cycles after the last SDR write, reported or missed; then the reported share 
 """
 
 import argparse
-import bisect
 import pathlib
 import sys
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.drive import MECH_SYNC
+from vagrant_moses.images.capture import trailing_ones
+from vagrant_moses.images.gcr import bits_per_revolution, to_bits
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 # pylint: disable=wrong-import-position,wrong-import-order,import-error
-from stream_margin import labels  # noqa: E402
-from test_stream import rig, sdr_writes  # noqa: E402
+from stream_margin import STREAM_MHZ, labels, port_reads, site_of  # noqa: E402
+from stream_margin import stream_writes, traced  # noqa: E402
+from test_stream import rig  # noqa: E402
 
 from nybulah.analysis import pattern as pt  # noqa: E402
-from nybulah.analysis.capture import trailing_ones  # noqa: E402
-from nybulah.analysis.gcr import bits_per_revolution, to_bits  # noqa: E402
 from nybulah.pattern import _load_truth  # noqa: E402  pylint: disable=protected-access
-from nybulah.simdisk import Media, log_bytes, sync_track  # noqa: E402
-
-STREAM_MHZ = 2
+from nybulah.simdisk import log_bytes, media, sync_track  # noqa: E402
 
 
 def pattern_track(halftrack, cells, truth_path=None):
@@ -37,23 +36,17 @@ def pattern_track(halftrack, cells, truth_path=None):
 
 
 def streamed(halftrack, track, rpm, revolutions):
-    """(capture, mechanism log, SDR write times, SYNC reads (time, pc)) of one stream."""
-    cbm, mech, nib = rig(Media({(0, halftrack): track}, rpm=rpm), halftrack=halftrack)
-    writes = sdr_writes(cbm)
-    reads, read = [], mech.read
-
-    def on_read(fdc, reg, cycles, pc=-1):
-        if not fdc and reg == 0:
-            reads.append((cbm.drive.time(cycles), cbm.drive.mpu.pc))
-        return read(fdc, reg, cycles, pc)
-
-    mech.read = on_read
+    """(capture, mechanism log, SDR write times, SYNC reads (time, pc)) of one
+    stream, times in media microseconds."""
+    _, drive, nib = rig(media({halftrack: track}, rpm=rpm), halftrack=halftrack)
     nib.seek(halftrack)
-    mech.log = []
-    del writes[:], reads[:]
-    cap = nib.stream(halftrack, revolutions=revolutions)
+    cap, tr, start = traced(
+        drive, lambda: nib.stream(halftrack, revolutions=revolutions)
+    )
     assert cap.stream_status == {"adapter": "done", "drive": "done"}, cap.stream_status
-    return cap, mech.log, np.array([cbm.drive.time(c) for c in writes]), reads
+    wtimes = stream_writes(tr, start)[0] / STREAM_MHZ
+    at, pc, _ = port_reads(tr, start, (0,))
+    return cap, tr["mech"], wtimes, list(zip((at / STREAM_MHZ).tolist(), pc.tolist()))
 
 
 def coverage(halftrack, track, rpm, revolutions=2):
@@ -70,7 +63,8 @@ def coverage(halftrack, track, rpm, revolutions=2):
     rtimes = np.array([t for t, _ in reads])
     addrs, names = labels()
     rows = []
-    for _, start, end, ones in (e for e in log if e[0] == "sync"):
+    syncs = log[log["kind"] == MECH_SYNC]
+    for start, end, ones in zip(syncs["t0"], syncs["t1"], syncs["value"].tolist()):
         pos = int(np.searchsorted(times, end)) - first
         if not 0 < pos < len(want):
             continue
@@ -84,7 +78,7 @@ def coverage(halftrack, track, rpm, revolutions=2):
                 STREAM_MHZ * (end - w),
                 pos in reported,
                 STREAM_MHZ * (rtimes[i + 1] - rtimes[i]),
-                names[max(bisect.bisect_right(addrs, reads[i][1] - 1) - 1, 0)],
+                site_of(addrs, names, reads[i][1]),
             )
         )
     return rows

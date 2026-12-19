@@ -13,6 +13,18 @@ Sources: drive side `drive/proto_x.inc` (assembled into `monitor_s3.bin`),
 reference model `nybulah/simx.py`, host helper `nybulah/fastx.py`; adapter
 side `xum1541/x.c` and the plugin's `opencbm_plugin_x[2]_read_n/_write_n`.
 
+In the co-simulation the adapter's burst loops (burst X, SRQ and the stream,
+each with its go and SYNC header) run as vagrant-moses host programs
+(`nybulah/adapterprog.py`): one table per byte in whole adapter clocks from
+the SYNC detection, so a crystal error is a clock rate, a fault a flipped
+byte bit and a SYNC slice a bounded wait looped from Python. Samples and
+line changes never precede the detection. Each table is prepared once per
+transfer shape. The stream runs in calls up to the first byte that may be
+truncated, or that may overrun the IN banks when a packet can outlast 16
+bytes; every byte goes to the endpoint at its detection time. A missing
+byte fails at the last poll made for it. `tests/adapterref.py` steps the
+same loops poll by poll as the reference they are tested against.
+
 ## Lines and idle state
 
 | Line | Idle | Use |
@@ -711,8 +723,11 @@ record's count store on, and nothing between two samples touches V (no
 `adc`, `sbc`, `bit` or `plp`), so the counts are exact at a byte period of
 50 cycles or more; a sync seen at the byte path's first reads can leave a
 wrap of the count's low byte uncounted, which the host restores from the
-stamps (`tss._unwrapped`). The index is polled every eighth byte, so an
-index record is up to 8 bytes late.
+stamps (`tss._unwrapped`). The index is polled every eighth byte counted
+from the previous record, so an index record is up to 8 bytes late plus the
+bytes counted after its poll, and the first poll after a sync record reaches
+back to the last poll the sync's span completed: an edge just before a sync
+is recorded 8 bytes after the sync's record (`Records.index_late`).
 
 Host decoding (`nybulah/tss.py`): the cell comes from the pass itself,
 the nominal cell scaled by the index period the index records' stamps give
@@ -726,8 +741,10 @@ to its upper bound, and a sync already low at the pass's first read is
 unbounded. `tss.place` lands the syncs on a stream's bytes like TS syncs
 (`passes._events_offsets`, anchored at the first index records of both),
 with a placement falling by at most 8 bytes between syncs since the counts
-are exact; a sync within the index poll's jitter of the stream's ends has
-no position and is left out as unmatched (`tss.at_edge`).
+are exact; a sync that may land on the stream's ends, from the stream's
+INDEX slack before its nominal position to the anchoring index record's
+lateness after it, has no position and is left out as unmatched
+(`tss.at_edge`).
 
 `tests/test_tss.py` senses DOS tracks at every zone at 300 and 310 rpm and
 random tracks of 10 to 40 ones at zone 3 on the timed 1571: every pulse of
@@ -837,7 +854,7 @@ Cycle tables (t = 0 at an SDR write, from the code):
 Bounds (the shifter flags a byte within 39 cycles; the WD drops a read byte
 left in the data register for more than 41 to 56 cycles, well short of the 64-cycle
 byte time: `drive/rtpoll.s` on hardware loses nothing at waits up to 41 and bytes
-throughout at 56; `simwd` drops it after `DRQ_WINDOW` = 41):
+throughout at 56; the simulated WD1772 drops it after `vagrant_moses.wd1772.DRQ_WINDOW` = 41):
 
 | quantity | worst case | budget | margin |
 |---|---|---|---|
@@ -912,7 +929,7 @@ is ready before the Write Track command goes out (the WD gives up unless it is
 written within three of its byte clocks). Read loops read the data register within
 one poll plus 11 cycles; a poll that sees timer B bit 15 change reads the status
 again before taking the new phase or counting a wrap (`TBLOOP`), so no byte waits
-past the WD's window (`tools/drqwait.py` measures each read path on `simwd`).
+past the WD's window (`tools/drqwait.py` measures each read path on vagrant-moses's WD).
 
 Times (index edges, the first byte of Read Address, Restore) count timer B wraps
 from timer B itself: each wait polls the high byte, and bit 15 rising is a wrap. A
@@ -936,7 +953,7 @@ command is matched on its top four bits, so `$E8` is Read Track with h set
 (`drive/iec/wd1770.c:119,137`); BUSY rises 24 us after the write and MO with it
 (`wd1770.c:230-250`); bytes start at the first index edge after the command and stop
 at the next (`wd1770.c:638-672`). VICE delivers the media bytes on the byte grid;
-`simwd` delivers `mfm.read_track_view`: a byte per 16 cells, the count restarting at
+vagrant-moses's WD delivers `mfm.read_track_view`: a byte per 16 cells, the count restarting at
 every A1/C2 sync word at any cell phase, at cell-accurate times. Its 8520 loads a written SDR byte two cycles
 later, flags it two cycles after the eighth CNT fall and chains a byte written
 during a transfer with no gap (`core/ciacore.c:914-929,1736-1790`); it never drops

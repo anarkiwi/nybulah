@@ -9,9 +9,8 @@ from enum import IntEnum
 
 import numba
 import numpy as np
-
-from .capture import segments
-from .gcr import GCR_DECODE
+from vagrant_moses.images.capture import segments
+from vagrant_moses.images.gcr import GCR_DECODE
 
 PHASES = 5
 MAX_ROUNDS = 20

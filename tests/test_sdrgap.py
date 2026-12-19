@@ -4,9 +4,10 @@
 import numpy as np
 import pytest
 
-from nybulah import bench, simfast, simsrq
+from nybulah import bench, simsrq
 from nybulah.link import WATCHDOG_IDLE_S
 from nybulah.monitor import Monitor
+from nybulah.sim import CIA_1581, dos_call
 from nybulah.stream import Stream
 
 DEVS = {"1581": 9, "1571": 8}
@@ -81,12 +82,13 @@ def test_no_host_go_returns_nogo():
     the CIA untouched."""
     cbm, _ = rig("1581")
     drive = cbm.drive
-    cra = drive.cia.cra
-    drive.load(bench.SDRGAP, bench.drivecode("sdrgap_1581"))
-    drive.call(bench.SDRGAP)
-    simfast.run_drive(drive, drive.cycles + 2_500_000)
-    assert drive.halted and drive.mpu.a == bench.ST_NOGO and drive.mpu.x == 0
-    assert drive.cia.cra == cra and drive.cycles > 1_500_000
+    cra = drive.peek(CIA_1581 + 14)
+    drive.write(bench.SDRGAP, bench.drivecode("sdrgap_1581"))
+    dos_call(drive, bench.SDRGAP)
+    start = drive.cycles
+    drive.run_until_halted(2_500_000)
+    assert drive.halted and drive.a == bench.ST_NOGO and drive.x == 0
+    assert drive.peek(CIA_1581 + 14) == cra and drive.cycles - start > 1_500_000
 
 
 def test_sequence_and_log_decoding():

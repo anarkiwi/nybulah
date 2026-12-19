@@ -10,10 +10,11 @@ import json
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images import mfm
+from vagrant_moses.images.crc import SYNC3, crc16
 
 from nybulah import disk1581, r1581
-from nybulah.analysis import mfm
-from nybulah.analysis.crc import SYNC3, crc16
+from nybulah.analysis.mfm import false_syncs
 from nybulah.formats.mfmcap import MfmCapture, save_captures
 
 WRAP = r1581.TB_WRAP_US
@@ -23,7 +24,7 @@ DAM_LOW_BIT = mfm.DAM & 1
 def classify(got, ref):
     """How a data field read by Read Track (its bytes on from the first, CRC and gap
     included) departs from ref: None when it matches; "reframe" at a false sync
-    (mfm.false_syncs); "lost" k bytes, the rest of the field and its CRC arriving k
+    (false_syncs); "lost" k bytes, the rest of the field and its CRC arriving k
     early, somewhere in the span of equal bytes ending at the first wrong one; else
     "other"."""
     crc = crc16(np.concatenate(([mfm.DAM], ref)).astype(np.uint8), SYNC3)
@@ -32,7 +33,7 @@ def classify(got, ref):
     if bad.size == 0:
         return None
     i = int(bad[0])
-    fs = mfm.false_syncs(ref, DAM_LOW_BIT) // 16
+    fs = false_syncs(ref, DAM_LOW_BIT) // 16
     if np.any((fs <= i) & (i <= fs + 1)):
         return {"kind": "reframe", "offset": i, "false_sync_byte": int(fs[fs <= i][-1])}
     lost = next(

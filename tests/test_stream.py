@@ -1,77 +1,84 @@
 """Streaming capture: drive/stream.s on the timed 1571 with the firmware v12 adapter model."""
 
-import contextlib
-import functools
 import json
 import math
 import struct
 
 import numpy as np
 import pytest
+from vagrant_moses.drive import MECH_SYNC
+from vagrant_moses.images.cycle import find_cycle
+from vagrant_moses.images.gcr import bits_per_revolution
+from vagrant_moses.images.sector import SectorError, decode_track
+from simtool import sim_tool
 
-from nybulah import cli, disk, simsrq, simx, streamprobe
+from nybulah import cli, disk, simsrq, streamprobe
 from nybulah import stream as fmt
-from nybulah.analysis.cycle import find_cycle
-from nybulah.analysis.gcr import bits_per_revolution
-from nybulah.analysis.sector import SectorError, decode_track
 from nybulah.formats.image import Capture as ImageCapture
 from nybulah.formats.image import revolution
 from nybulah.link import BASE
 from nybulah.monitor import Monitor, drivecode
 from nybulah.nibbler import CODE_BASE, CODE_SIZE, SENSE_STREAM, STREAM_TICKS, STREAM_ZP
 from nybulah.nibbler import Capture, Nibbler, TrackError, index_sense
-from nybulah.simdisk import DOS_TRACK, Media, Mechanism, log_bytes, sync_track
+from nybulah.sim import CIA_1581 as CIA
+from nybulah.simdisk import g64_media, log_bytes, media, sync_track
 from nybulah.simsrq import SR_PERIOD, UsbIn
 from nybulah.simx import XError
+from nybulah.stream import INDEX_SLACK
 
 ZONE_TRACKS = {3: 17, 2: 18, 1: 25, 0: 31}
 FASTEST = 310.0
 CLOCK_CODE = 9
-INDEX_SLACK = 4  # bytes an INDEX may wait for a metadata slot
 ST_SLOW = 0x10
+WD = 0x2000
 
 
-def rig(media, halftrack=36, firmware=12, peers=0, timeout_us=None, **kw):
-    """(adapter, mechanism, opened Nibbler) on a timed 1571 at device 9."""
+def rig(  # pylint: disable=too-many-arguments
+    tracks, halftrack=36, firmware=12, peers=0, timeout_us=None, expansion=None, **kw
+):
+    """(adapter, tracing drive, opened Nibbler) on a timed 1571 at device 9."""
     io = {} if timeout_us is None else {"timeout_us": timeout_us}
-    cbm = simsrq.make(1.0, rise=1.0, peers=peers, dev=9, firmware=firmware, **io)
-    mech = Mechanism(cbm.drive, media, halftrack=halftrack)
-    cbm.drive.write(DOS_TRACK, halftrack // 2)
+    io |= {} if expansion is None else {"expansion": expansion}
+    cbm = simsrq.make(
+        1.0,
+        rise=1.0,
+        peers=peers,
+        dev=9,
+        firmware=firmware,
+        disk=tracks,
+        halftrack=halftrack,
+        **io,
+    )
+    cbm.drive.set_trace(True)
     mon = Monitor(cbm, 9, "s4", clock=lambda: cbm.now * 1e-6)
     mon.start()
     nib = Nibbler(
         mon, "1571", stepms=1, settle_ms=1, spinup_s=0, sleep=lambda s: None, **kw
     )
-    return cbm, mech, nib.open()
+    return cbm, cbm.drive, nib.open()
 
 
-def sdr_writes(cbm):
-    """Record the cycle of every shift register write."""
-    cia, out = cbm.drive.cia, []
-    write = cia.write
-
-    def hooked(reg, v, c):
-        if reg == 12:
-            out.append(c)
-        return write(reg, v, c)
-
-    cia.write = hooked
-    return out
+def sdr_writes(tr):
+    """Cycles of the shift register writes in a trace."""
+    acc = tr["access"]
+    acc = acc[acc["write"].astype(bool) & ~acc["dummy"].astype(bool)]
+    sdr = (acc["addr"] & 0xFFF0 == CIA) & (acc["addr"] & 0xF == 12)
+    return acc["cycle"][sdr].astype(np.int64)
 
 
-def check_stream(mech, cap):
+def check_stream(log, cap):
     """The capture is one contiguous run of the latched bytes, every sync it
     reports lies there with its true length inside its bounds, and every sync
     inside it that stayed low longer than the longest wait for a SYNC read
     (``START_LATE``) is reported."""
-    data, times = log_bytes(mech.log)
+    data, times = log_bytes(log)
     want, first = bytes(cap.data), -1
     while first < 0 or data[first : first + len(want)] != want:
         first = data.find(want[:32], first + 1)
         assert first >= 0, "capture is no run of the latched bytes"
-    syncs = [e for e in mech.log if e[0] == "sync"]
-    at = np.searchsorted(times, [e[2] for e in syncs]) - first
-    low = np.array([2 * (e[2] - e[1]) for e in syncs])
+    syncs = log[log["kind"] == MECH_SYNC]
+    at = np.searchsorted(times, syncs["t1"]) - first
+    low = 2 * (syncs["t1"] - syncs["t0"])
     pos, est, lo, hi = cap.parsed.syncs(2 * cap.cell_cycles)
     done = (hi >= 0) & (pos > 0)
     assert done.sum() >= 1
@@ -91,15 +98,15 @@ def check_stream(mech, cap):
 @pytest.mark.parametrize("rpm", [300.0, FASTEST])
 def test_streams_every_byte_and_sync(g64, zone, rpm):
     track = ZONE_TRACKS[zone]
-    cbm, mech, nib = rig(Media.from_g64(g64, rpm=rpm))
-    writes = sdr_writes(cbm)
-    mech.log = []
+    _, drive, nib = rig(g64_media(g64, rpm=rpm))
+    drive.take_trace()
     cap = nib.stream(2 * track)
+    tr = drive.take_trace()
     assert cap.stream_status == {"adapter": "done", "drive": "done"}
     assert cap.status == 0 and len(cap.index) == 2
-    check_stream(mech, cap)
-    assert np.diff(writes).min() >= SR_PERIOD
-    assert mech.bumps == mech.inner_stops == mech.wd_violations == 0
+    check_stream(tr["mech"], cap)
+    assert np.diff(sdr_writes(tr)).min() >= SR_PERIOD
+    assert drive.bumps == drive.inner_stops == drive.wd.violations == 0
     wd_status, level = index_sense(cap)
     assert wd_status & 1 == 0 and level in (0, 1)
     dec = decode_track(cap.bits(), track)
@@ -115,22 +122,21 @@ def test_stress_syncs_at_the_fastest_zone(seed, written):
     rng = np.random.default_rng(seed)
     runs = rng.choice([10, 11, 12, 14, 20, 40, 80, 300, 1500], 30).tolist()
     cells = int(round(bits_per_revolution(3, written)))
-    media = Media({(0, 2): sync_track(runs, cells, seed=seed, gaps=(1, 30))}, rpm=rpm)
-    cbm, mech, nib = rig(media, halftrack=4)
-    writes = sdr_writes(cbm)
-    mech.log = []
+    tracks = media({(0, 2): sync_track(runs, cells, seed=seed, gaps=(1, 30))}, rpm=rpm)
+    _, drive, nib = rig(tracks, halftrack=4)
+    drive.take_trace()
     cap = nib.stream(2, revolutions=2)
+    tr = drive.take_trace()
     assert cap.stream_status == {"adapter": "done", "drive": "done"}
-    check_stream(mech, cap)
-    assert np.diff(writes).min() >= SR_PERIOD
-    assert mech.bumps == mech.inner_stops == 0
+    check_stream(tr["mech"], cap)
+    assert np.diff(sdr_writes(tr)).min() >= SR_PERIOD
+    assert drive.bumps == drive.inner_stops == 0
 
 
 def test_multi_revolution_merge(g64):
     """Index edges cut revolutions of one length; between them every sector reads
     once per revolution, and the image layer takes a revolution from them."""
-    _, mech, nib = rig(Media.from_g64(g64))
-    mech.log = []
+    _, drive, nib = rig(g64_media(g64))
     cap = nib.stream(36, revolutions=3)
     idx = cap.index_bits()
     assert len(idx) == 4
@@ -146,11 +152,11 @@ def test_multi_revolution_merge(g64):
     found = find_cycle(bits[idx[0] :], cap.density)
     assert abs(found.length - np.median(np.diff(idx))) <= 8 * INDEX_SLACK
     assert cap.revolution_bytes() == pytest.approx(np.median(np.diff(cap.index)), abs=1)
-    assert mech.bumps == mech.inner_stops == 0
+    assert drive.bumps == drive.inner_stops == 0
 
 
 def test_capture_record_round_trips(g64, tmp_path):
-    _, _, nib = rig(Media.from_g64(g64))
+    _, _, nib = rig(g64_media(g64))
     cap = nib.stream(36)
     cap.save(tmp_path / "s.npz")
     back = Capture.load(tmp_path / "s.npz")
@@ -163,28 +169,28 @@ def test_capture_record_round_trips(g64, tmp_path):
 @pytest.mark.parametrize("which", [0, 1])
 def test_frame_poll_window_edges(g64, which):
     """The adapter's released-SRQ poll anywhere from SRQ_FRAME to SRQ_WAIT."""
-    cbm, mech, nib = rig(Media.from_g64(g64, rpm=FASTEST))
+    cbm, drive, nib = rig(g64_media(g64, rpm=FASTEST))
     frame = cbm._srq_timing(8).frame[which]  # pylint: disable=protected-access
     stream = cbm.srq2_stream
     cbm.srq2_stream = lambda size: stream(size, frame=frame)
-    mech.log = []
+    drive.take_trace()
     cap = nib.stream(34)
     assert cap.stream_status["adapter"] == "done"
-    check_stream(mech, cap)
+    check_stream(drive.take_trace()["mech"], cap)
 
 
 def test_overrun_is_reported_and_the_drive_stops(g64):
     """A host draining one packet per 2 ms falls behind: the bytes before the
     overrun are intact, the adapter says so, ATN ends the drive's stream and the
     session goes on."""
-    cbm, mech, nib = rig(Media.from_g64(g64))
+    cbm, drive, nib = rig(g64_media(g64))
     nib.seek(36)
     stream = cbm.srq2_stream
     cbm.srq2_stream = lambda size: stream(size, packet_us=2000.0)
-    mech.log = []
+    drive.take_trace()
     cap = nib.stream(36)
     assert cap.stream_status["adapter"] == "overrun" and cap.status
-    data, _ = log_bytes(mech.log)
+    data, _ = log_bytes(drive.take_trace()["mech"])
     assert len(cap.data) > 32 and bytes(cap.data) in data
     assert cbm.count["atn_stops"] == 1
     cbm.srq2_stream = stream
@@ -199,15 +205,15 @@ def test_index_lands_at_its_edge_in_a_run_without_syncs(seed):
     edge."""
     cells = int(round(bits_per_revolution(3, FASTEST)))
     track = np.roll(sync_track([40], cells, seed=seed, gaps=(4, 5)), cells // 2)
-    media = Media({(0, 2): track}, rpm=FASTEST)
-    _, mech, nib = rig(media, halftrack=4)
-    mech.log = []
+    _, drive, nib = rig(media({(0, 2): track}, rpm=FASTEST), halftrack=4)
+    drive.take_trace()
     cap = nib.stream(2, revolutions=2)
     assert cap.stream_status == {"adapter": "done", "drive": "done"}
-    data, times = log_bytes(mech.log)
+    data, times = log_bytes(drive.take_trace()["mech"])
     first = data.find(bytes(cap.data[:32]))
-    turns = media.turns(times[first])
-    edges = [media.time_at(k) for k in range(math.ceil(turns), math.ceil(turns) + 3)]
+    turn_us = 60e6 / FASTEST
+    turns = math.ceil(times[first] / turn_us)
+    edges = [k * turn_us for k in range(turns, turns + 3)]
     want = np.searchsorted(times, edges) - first
     assert len(cap.index) == 3
     assert np.abs(cap.index - want).max() <= INDEX_SLACK
@@ -220,14 +226,14 @@ def test_index_edges_drop_no_byte_at_the_shortest_byte_period(seed):
     and INDEX send never delay a byte read past the next byte's arrival."""
     cells = int(round(bits_per_revolution(3, 300.0)))
     track = sync_track([40], cells, seed=seed, gaps=(4, 5))
-    media = Media({(0, 2): np.roll(track, seed * 997)}, rpm=FASTEST)
-    _, mech, nib = rig(media, halftrack=4)
+    tracks = media({(0, 2): np.roll(track, seed * 997)}, rpm=FASTEST)
+    _, drive, nib = rig(tracks, halftrack=4)
     nib.seek(2)
-    mech.log = []
+    drive.take_trace()
     cap = nib.stream(2, revolutions=3)
     assert cap.stream_status == {"adapter": "done", "drive": "done"}
     assert len(cap.index) == 4
-    data, _ = log_bytes(mech.log)
+    data, _ = log_bytes(drive.take_trace()["mech"])
     assert bytes(cap.data) in data
 
 
@@ -235,20 +241,20 @@ def test_index_edges_drop_no_byte_at_the_shortest_byte_period(seed):
 def test_index_after_a_stray_wd_command(g64, stray):
     """A WD1770 left running a type II/III command shows no index; prep's force
     interrupt and Seek bring type I status back for the stream and the index start."""
-    cbm, mech, nib = rig(Media.from_g64(g64), timeout_us=RAM_PASS_US)
-    cbm.drive.write(0x2000, stray)
+    _, drive, nib = rig(g64_media(g64), timeout_us=RAM_PASS_US)
+    drive.poke(WD, stray)
     cap = nib.stream(36)
     assert cap.stream_status == {"adapter": "done", "drive": "done"}
     assert len(cap.index) == 2 and index_sense(cap)[0] & 3 == 0
-    cbm.drive.write(0x2000, stray)
+    drive.poke(WD, stray)
     ram = nib.capture(36, start="index", timing="none")
     assert ram.status == 0 and index_sense(ram) == (0, None)
-    assert mech.wd_violations == 0 and mech.wd_command == 0x18
+    assert drive.wd.violations == 0 and drive.wd.command == 0x18
 
 
 def test_killer_track_ends_at_the_index():
     cells = int(round(bits_per_revolution(2, 300.0)))
-    _, _, nib = rig(Media({(0, 36): np.ones(cells, np.uint8)}))
+    _, _, nib = rig(media({(0, 36): np.ones(cells, np.uint8)}))
     cap = nib.stream(36)
     assert cap.stream_status == {"adapter": "done", "drive": "done"}
     assert len(cap.data) == 0
@@ -271,7 +277,7 @@ def stream_direct(cbm, mon, ticks=2, revs=3):
 def test_silent_drive_times_out_and_atn_ends_it(g64):
     """Motor off: nothing after START; the adapter times out and its ATN stops the
     drive through the idle checks of nw."""
-    cbm, _, nib = rig(Media.from_g64(g64))
+    cbm, _, nib = rig(g64_media(g64))
     nib.mon.set_fast(True)
     raw, reply = stream_direct(cbm, nib.mon)
     s = fmt.Stream.parse(raw)
@@ -279,9 +285,8 @@ def test_silent_drive_times_out_and_atn_ends_it(g64):
     assert reply[0] == fmt.M_END_ATN
 
 
-def test_no_index_ends_the_stream(g64, monkeypatch):
-    monkeypatch.setattr("nybulah.simdisk.INDEX_FRACTION", 0.0)
-    cbm, _, nib = rig(Media.from_g64(g64))
+def test_no_index_ends_the_stream(g64):
+    cbm, _, nib = rig(g64_media(g64, index_fraction=0.0))
     nib.seek(36)
     nib.mon.set_fast(True)
     raw, reply = stream_direct(cbm, nib.mon)
@@ -291,7 +296,7 @@ def test_no_index_ends_the_stream(g64, monkeypatch):
 
 
 def test_refused_at_1_mhz(g64):
-    _, _, nib = rig(Media.from_g64(g64))
+    _, _, nib = rig(g64_media(g64))
     code = drivecode("stream_1571")
     nib.mon.write(CODE_BASE, code[:CODE_SIZE])
     nib.mon.write(STREAM_ZP, code[CODE_SIZE:])
@@ -299,7 +304,7 @@ def test_refused_at_1_mhz(g64):
 
 
 def test_refused_without_firmware_12_or_a_1571(g64):
-    _, _, nib = rig(Media.from_g64(g64), firmware=11)
+    _, _, nib = rig(g64_media(g64), firmware=11)
     assert not nib.streaming
     with pytest.raises(TrackError):
         nib.stream(36)
@@ -316,16 +321,7 @@ def test_1mhz_adapter_refuses():
 
 
 def test_d64_tracks_read_by_streaming_without_expansion_ram(image, g64):
-    cbm, mech, nib = rig(Media.from_g64(g64))
-    expansion = []
-    write = cbm.drive.write
-
-    def watched(addr, value):
-        if 0x6000 <= addr < 0x8000:
-            expansion.append(addr)
-        return write(addr, value)
-
-    cbm.drive.write = watched
+    _, drive, nib = rig(g64_media(g64), expansion=())
     assert nib.streaming
     jobs = [j for j in disk.d64_jobs(35) if j.track in (17, 18)]
     data, errors = disk.read_jobs(nib, jobs, progress=False)
@@ -333,7 +329,7 @@ def test_d64_tracks_read_by_streaming_without_expansion_ram(image, g64):
         [np.arange(image.span(j.track).start, image.span(j.track).stop) for j in jobs]
     )
     assert (errors == SectorError.OK).all() and (data == image.data[want]).all()
-    assert not expansion and mech.bumps == mech.inner_stops == 0
+    assert drive.bumps == drive.inner_stops == 0
 
 
 RAM_PASS_US = 2_000_000  # adapter I/O timeout covering a capture pass's bound
@@ -342,16 +338,15 @@ RAM_PASS_US = 2_000_000  # adapter I/O timeout covering a capture pass's bound
 def test_streaming_drive_writes_and_captures_through_the_track_code():
     """A streaming Nibbler loads the track code for RAM passes and writes, then
     streams again; the probe sync written to an empty track is found."""
-    _, mech, nib = rig(Media({}), halftrack=2, timeout_us=RAM_PASS_US)
+    _, drive, nib = rig(media(), halftrack=2, timeout_us=RAM_PASS_US)
     nib.halftrack = 2
     assert disk.revolution_cells(nib, 2) == round(bits_per_revolution(0))
     assert nib.stream(2).stream_status == {"adapter": "done", "drive": "done"}
-    assert mech.bumps == mech.inner_stops == 0
+    assert drive.bumps == drive.inner_stops == 0
 
 
-def test_ram_passes_need_expansion_ram(monkeypatch):
-    monkeypatch.setattr(simx.TimedDrive1571, "EXPANSION", ())
-    _, _, nib = rig(Media({}), halftrack=2)
+def test_ram_passes_need_expansion_ram():
+    _, _, nib = rig(media(), halftrack=2, expansion=())
     nib.halftrack = 2
     with pytest.raises(TrackError, match="no expansion RAM"):
         nib.capture(2, start="sync")
@@ -359,11 +354,11 @@ def test_ram_passes_need_expansion_ram(monkeypatch):
 
 def test_homes_and_seeks_through_the_seek_code(g64):
     """Stream mode homes by the track 00 rule and seeks with prep in base RAM."""
-    _, mech, nib = rig(Media.from_g64(g64), halftrack=40)
+    _, drive, nib = rig(g64_media(g64), halftrack=40)
     nib.halftrack = None
     assert nib.locate() == 2
     nib.seek(34)
-    assert mech.halftrack == 34 and mech.bumps == mech.inner_stops == 0
+    assert drive.halftrack == 34 and drive.bumps == drive.inner_stops == 0
 
 
 def test_code_layout():
@@ -464,25 +459,16 @@ def test_start_lag_follows_latched_ones():
     assert prompt == fmt.NW_POLL / 2
 
 
-def probe_rig(monkeypatch, media, halftrack, **kw):
-    """streamprobe against the timed 1571; returns (cbm, mechanism)."""
-    cbm, mech, nib = rig(media, halftrack=halftrack, **kw)
+def probe_rig(monkeypatch, tracks, halftrack, **kw):
+    """streamprobe against the timed 1571; returns (cbm, drive)."""
+    cbm, drive, nib = rig(tracks, halftrack=halftrack, **kw)
     monkeypatch.setattr(streamprobe, "identify_model", lambda cbm, dev: "1571")
-    monkeypatch.setattr(
-        streamprobe, "Monitor", lambda cbm, dev, proto: contextlib.nullcontext(nib.mon)
-    )
-    monkeypatch.setattr(
-        streamprobe,
-        "Nibbler",
-        functools.partial(
-            Nibbler, stepms=1, settle_ms=1, spinup_s=0, sleep=lambda s: None
-        ),
-    )
-    return cbm, mech
+    sim_tool(monkeypatch, streamprobe, lambda cbm, dev: nib.mon)
+    return cbm, drive
 
 
 def test_streamprobe_homes_then_streams(monkeypatch, capsys, g64, tmp_path):
-    cbm, mech = probe_rig(monkeypatch, Media.from_g64(g64), 9)
+    cbm, drive = probe_rig(monkeypatch, g64_media(g64), 9)
     path = tmp_path / "p.npz"
     out = cli.main(
         ["streamprobe", "--dev", "9", "--halftrack", "4", "--save", str(path)], cbm
@@ -492,14 +478,14 @@ def test_streamprobe_homes_then_streams(monkeypatch, capsys, g64, tmp_path):
     assert out["home"]["estimate"] == 9 and len(out["index"]) == 2
     assert out["syncs"] > 0 and out["sync_cycles_median"] > 0
     assert len(Capture.load(path).data) == out["bytes"] and out["saved"] == str(path)
-    assert mech.halftrack == 4 and mech.bumps == mech.inner_stops == 0
+    assert drive.halftrack == 4 and drive.bumps == drive.inner_stops == 0
 
 
 def test_streamprobe_refusals(monkeypatch, g64):
-    cbm, mech = probe_rig(monkeypatch, Media.from_g64(g64), 36)
+    cbm, drive = probe_rig(monkeypatch, g64_media(g64), 36)
     with pytest.raises(ValueError, match="34 outward steps"):
         cli.main(["streamprobe", "--dev", "9", "--max-steps", "33"], cbm)
-    assert mech.halftrack == 36 and mech.bumps == 0
+    assert drive.halftrack == 36 and drive.bumps == 0
     monkeypatch.setattr(streamprobe, "identify_model", lambda cbm, dev: "1541")
     with pytest.raises(ValueError, match="needs a 1571"):
         cli.main(["streamprobe", "--dev", "9"], cbm)

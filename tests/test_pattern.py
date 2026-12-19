@@ -1,7 +1,6 @@
 """pattern: write the test track on a simulated 1571, verify it there by stream and
 RAM captures and on a simulated 1541 by RAM captures; alignment and slips."""
 
-import contextlib
 import functools
 import json
 import pathlib
@@ -9,32 +8,29 @@ import types
 
 import numpy as np
 import pytest
+from simtool import sim_model_tool
 from test_stream import RAM_PASS_US, rig
+from vagrant_moses.images.gcr import (
+    bit_rate,
+    bits_per_revolution,
+    decode_bits,
+    track_capacity,
+)
+from vagrant_moses.images.sector import SectorError, decode_track
 
 from nybulah import cli, disk, passes, pattern, speed
 from nybulah.analysis import pattern as pt
-from nybulah.analysis.gcr import bit_rate, bits_per_revolution, decode_bits
-from nybulah.analysis.gcr import track_capacity
-from nybulah.analysis.sector import SectorError, decode_track
 from nybulah.link import WATCHDOG_IDLE_S
 from nybulah.monitor import DriveLost
 from nybulah.nibbler import BITS, TB, TS, Capture, Nibbler, TrackError
-from nybulah.simdisk import Media, disk_drive, true_syncs
+from nybulah.sim import make
+from nybulah.simdisk import media, track_cells, true_syncs
 from nybulah.simhost import SimCBM, SimMonitor
 
 HALFTRACK = 36
 
 
-def patch(monkeypatch, model, mon):
-    monkeypatch.setattr(pattern, "identify_model", lambda cbm, dev: model)
-    monkeypatch.setattr(
-        pattern, "Monitor", lambda cbm, dev, proto: contextlib.nullcontext(mon)
-    )
-    monkeypatch.setattr(
-        pattern,
-        "Nibbler",
-        functools.partial(Nibbler, stepms=1, spinup_s=0, sleep=lambda s: None),
-    )
+patch = functools.partial(sim_model_tool, module=pattern)
 
 
 def clean(report, path):
@@ -60,13 +56,13 @@ def exact_syncs(report, path):
 
 
 def test_write_then_verify_on_1571_and_1541(monkeypatch, capsys, tmp_path):
-    cbm, mech, nib = rig(Media({}), halftrack=40, timeout_us=RAM_PASS_US)
+    cbm, drive, nib = rig(media(), halftrack=40, timeout_us=RAM_PASS_US)
     patch(monkeypatch, "1571", nib.mon)
     base = ["--halftrack", str(HALFTRACK), "--settle-ms", "1", "--max-steps", "40"]
     out = cli.main(["pattern", "write", "--dev", "9", *base], cbm)
     assert json.loads(capsys.readouterr().out) == json.loads(json.dumps(out))
-    assert out["located"] == 2 and mech.bumps == mech.inner_stops == 0
-    cells = len(mech.media.tracks[(0, HALFTRACK)])
+    assert out["located"] == 2 and drive.bumps == drive.inner_stops == 0
+    cells = len(track_cells(drive, HALFTRACK))
     assert abs(out["cells"] - cells) <= 1
     with pytest.raises(ValueError, match="34 outward steps"):
         cli.main(["pattern", "verify", "--dev", "9", *base[:-1], "33"], cbm)
@@ -101,8 +97,8 @@ def test_write_then_verify_on_1571_and_1541(monkeypatch, capsys, tmp_path):
     offline = cli.main(argv + saved)
     assert offline["summary"] == json.loads(json.dumps(v8["summary"]))
 
-    media = Media({(0, HALFTRACK): mech.media.tracks[(0, HALFTRACK)].copy()})
-    drive = disk_drive("1541", media, 10, halftrack=50)
+    written = media({HALFTRACK: track_cells(drive, HALFTRACK).copy()})
+    drive = make("1541", written, unit=10, halftrack=50)
     patch(monkeypatch, "1541", SimMonitor(drive))
     argv = ["pattern", "verify", "--dev", "10", "--transport", "s1", *base]
 
@@ -117,7 +113,7 @@ def test_write_then_verify_on_1571_and_1541(monkeypatch, capsys, tmp_path):
     assert set(v10["summary"]) == {"ram", "unstable_all"}
     clean(v10, "ram")
     exact_syncs(v10, "ram")
-    assert drive.mech.bumps == drive.mech.inner_stops == 0
+    assert drive.bumps == drive.inner_stops == 0
 
 
 @pytest.mark.parametrize("variant", pt.VARIANTS)
@@ -418,39 +414,57 @@ def unstable_capture(make_rig, monkeypatch, at, ones):
     pattern_cells = track_of(truth, int(round(bits_per_revolution(truth.density))))
     pattern_cells = pattern_cells[: int(round(bits_per_revolution(truth.density)))]
     weak = region(truth, "weak.0")
-    media = Media({(0, HALFTRACK): pattern_cells.copy()})
-    drive, nib = make_rig("1541", media)
-    cells = media.tracks[(0, HALFTRACK)]
+    held = media({HALFTRACK: pattern_cells.copy()})
+    drive, nib = make_rig("1541", held)
+    cells = held.tracks[(0, HALFTRACK)].cells
     run = nib._pass  # pylint: disable=protected-access
 
     def unstable(kind, mode, anchor=b""):
         if kind == BITS:
-            shift[0] = drive.mech._k - at  # pylint: disable=protected-access
+            under = int(held.rpm * drive.now_us / 60e6 * len(cells)) % len(cells)
+            shift[0] = under - at
             cells[:] = np.roll(pattern_cells, shift[0])
         weak_cells = shift[0] + weak.offset + np.arange(weak.length + 1)
         cells[weak_cells % len(cells)] = kind in ones
+        drive.set_track((0, HALFTRACK), held.tracks[(0, HALFTRACK)])
         return run(kind, mode, anchor)
 
     shift = [0]
     monkeypatch.setattr(nib, "_pass", unstable)
     nib.seek(HALFTRACK, truth.density)
-    drive.mech.log = []
-    return nib.capture(HALFTRACK, truth.density), drive.mech.log
+    drive.set_trace(True)
+    cap = nib.capture(HALFTRACK, truth.density)
+    return cap, drive.take_trace()["mech"]
 
 
-@pytest.mark.parametrize("ones", [(), (BITS,), (TB,), (TS,), (BITS, TS)])
-@pytest.mark.parametrize("where", [0, 1, 3])
-def test_ram_capture_around_the_long_sync(make_rig, monkeypatch, where, ones):
-    """Starting inside the longest sync, in the tag after it or in the weak
-    region, and with the weak region read into the resync's sync by some
-    passes and as bytes by the rest, every sync of the BITS bytes is found
-    within its measured bounds."""
+def found_within_bounds(make_rig, monkeypatch, where, ones, shift=0):
+    """Every sync of the BITS bytes of an :func:`unstable_capture` starting
+    ``shift`` bits on from the middle of the region ``where`` after the longest
+    sync is found, its true run within its measured bounds."""
     truth = pt.make_truth(HALFTRACK, seed=3)
     longest = max(range(len(truth.regions)), key=lambda i: truth.regions[i].run)
     start = truth.regions[longest + where]
-    at = start.offset + start.length // 2
+    at = start.offset + start.length // 2 + shift
     cap, log = unstable_capture(make_rig, monkeypatch, at, ones)
     pos, runs = true_syncs(log, cap.data)
     lo, hi = cap.sync_bounds
     assert np.array_equal(cap.positions, pos)
     assert (lo <= runs).all() and ((hi < 0) | (runs <= hi)).all()
+
+
+@pytest.mark.parametrize("where", (0, 1, 3))
+@pytest.mark.parametrize("ones", ((), (BITS,), (TB,), (TS,), (BITS, TS)))
+def test_ram_capture_around_the_long_sync(make_rig, monkeypatch, where, ones):
+    """Starting inside the longest sync, in the tag after it or in the weak
+    region, and with the weak region read into the resync's sync by some
+    passes and as bytes by the rest, every sync of the BITS bytes is found
+    within its measured bounds."""
+    found_within_bounds(make_rig, monkeypatch, where, ones)
+
+
+@pytest.mark.parametrize("shift", range(-22, 23, 4))
+def test_ram_capture_from_any_phase_inside_the_long_sync(make_rig, monkeypatch, shift):
+    """Whatever the phase inside the longest sync BITS starts at, with the weak
+    region read as ones by BITS alone, TB and TS passes reaching past the BITS
+    bytes land their syncs a turn back inside them."""
+    found_within_bounds(make_rig, monkeypatch, 0, (BITS,), shift)

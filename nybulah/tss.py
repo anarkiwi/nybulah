@@ -9,9 +9,9 @@ import dataclasses
 
 import numpy as np
 
-from .passes import CELLS, DRIFT, _events_offsets, _low_rows, _placed, _syncs
-from .passes import capable, sync_weights
-from .unstable import absorbable
+from .passes import CELLS, DRIFT, _events_offsets, _low_rows, _placed
+from .passes import placement_evidence, whole_syncs
+from .stream import INDEX_SLACK
 
 RECLEN = 8
 K_SHORT, K_LONG, K_INDEX = 4, 5, 6
@@ -32,6 +32,7 @@ RELEASE_FIRST = 50  # R -> the release loop's first read
 RELEASE_GAP = 11  # release loop reads at most this far apart
 END_LO, END_HI = 7, 4  # release read -> end lo read -> hi read
 INDEX_POLL_BYTES = 8  # the index is polled every this many bytes
+SEEN_BYTES = 1  # bytes a seen sequence counts after a poll it cut short
 TAIL_BLIND = 210  # cycles after a record's release read before SYNC is read again
 FALL = 8  # bytes a placement may fall between syncs (the counts are exact)
 
@@ -128,6 +129,18 @@ class Records:
         est = np.where(np.isinf(hi), lo, (lo + hi) / 2)
         return count, est, lo, hi
 
+    def index_late(self):
+        """Most bytes each index record's count may run past its edge: a span's
+        polls are INDEX_POLL_BYTES apart from its record, so the first poll after
+        a sync record reaches back to the last poll the sync's span completed."""
+        late = self.count % INDEX_POLL_BYTES + INDEX_POLL_BYTES
+        first = self.count < 2 * INDEX_POLL_BYTES
+        prev = np.concatenate(([K_INDEX], self.kind[:-1])) <= K_LONG
+        rest = np.concatenate(([0], self.count[:-1])) % INDEX_POLL_BYTES
+        rest = np.where(rest > SEEN_BYTES, rest, rest + INDEX_POLL_BYTES)
+        late = np.where(first, self.count + np.where(prev, rest, 0), late)
+        return late[self.kind == K_INDEX]
+
     def revolution_cycles(self):
         """Index period in cycles from the index records' stamps (the 16-bit T2
         unwrapped around a 300 rpm revolution), or None without two records."""
@@ -171,19 +184,26 @@ class Sensed:
         return dataclasses.replace(cap, sensed=self.raw, sensed_status=self.status)
 
 
-def place(  # pylint: disable=too-many-arguments
-    data, base, count, pulse, cell, anchored=True, revolution=None, rows=()
+def place(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    data,
+    base,
+    count,
+    pulse,
+    cell,
+    anchored=True,
+    revolution=None,
+    late=INDEX_POLL_BYTES,
+    rows=(),
 ):
     """Syncs of a capture from a sensor pass: ``count`` bytes before each sensed
     sync from the pass start at BITS index ``base``, ``pulse`` = (estimate, lo,
-    hi) SYNC low cycles, ``cell`` cycles per cell, placed like TS syncs
-    (:func:`nybulah.passes.merge_ts`) alongside any other ``rows``."""
-    data = np.asarray(data, np.uint8)
-    ok, latched = capable(data)
-    evidence = (ok, sync_weights(ok, latched), absorbable(data, latched))
+    hi) SYNC low cycles, ``cell`` cycles per cell, ``late`` the anchoring index
+    record's :meth:`Records.index_late`; placed like TS syncs alongside ``rows``."""
+    data, latched, evidence = placement_evidence(data)
     count = np.asarray(count, np.int64)
     est, plo, phi = (np.asarray(v, float) for v in pulse)
-    keep = ~at_edge(base + count, len(data), revolution) if anchored else slice(None)
+    edge = at_edge(base + count, len(data), revolution, late) if anchored else None
+    keep = slice(None) if edge is None else ~edge
     count, est, plo, phi = count[keep], est[keep], plo[keep], phi[keep]
     rise = np.floor(phi / (CELLS * cell * (1 - DRIFT))).astype(np.int64)
     offs, matched = _events_offsets(
@@ -192,19 +212,19 @@ def place(  # pylint: disable=too-many-arguments
     pos, sel = _placed(data, base, count, offs, matched, revolution)
     rows = list(rows) + _low_rows(pos, est[sel], plo[sel], phi[sel], cell, np.inf)
     lost = int((~matched).sum()) + int(np.size(keep) - np.count_nonzero(keep))
-    return _syncs(rows, latched, (0, len(data)), None, lost)
+    return whole_syncs(rows, data, latched, lost)
 
 
-def at_edge(nominal, n, revolution=None):
-    """Which anchored events, placed up to INDEX_POLL_BYTES after their nominal
-    position, would straddle an end of ``n`` bytes (or a copy a ``revolution``
-    away): the sync there has no byte after it inside the data."""
+def at_edge(nominal, n, revolution=None, late=INDEX_POLL_BYTES):
+    """Which anchored events may sit on an end of ``n`` bytes, or whole turns of
+    ``revolution`` beyond one, where no turn maps them inside: each lands from
+    INDEX_SLACK bytes before to ``late`` after its nominal position."""
     nominal = np.asarray(nominal, np.int64)
-    hit = np.zeros(len(nominal), bool)
-    for end in (n, 0):
-        d = end - nominal
-        d = d % revolution if revolution else d
-        hit |= (d >= 0) & (d <= INDEX_POLL_BYTES)
+    lo, hi = nominal - INDEX_SLACK, nominal + late
+    hit = (lo <= n) & (hi >= n) | (lo <= 0) & (hi >= 0)
+    if revolution:
+        hit |= (hi >= n) & ((lo - n - 1) // revolution < (hi - n) // revolution)
+        hit |= (lo <= 0) & ((-hi - 1) // revolution < -lo // revolution)
     return hit
 
 
