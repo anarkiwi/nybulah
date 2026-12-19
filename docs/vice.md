@@ -5,42 +5,44 @@ The drive code also runs on VICE's true drive emulation: the real DOS ROMs, the
 models them. Our own simulators (`nybulah.sim*`) model the same parts. VICE is a
 second, independent model to check them against.
 
-VICE is GPL software. It runs as a separate program, controlled over its binary
-monitor. None of its source and none of its ROMs are in this repository.
+VICE is GPL software. It runs as a separate program in a Docker container, controlled
+over its binary monitor by [vice-driver](https://pypi.org/project/vice-driver/). None
+of its source and none of its ROMs are in this repository.
 
 ## Image
 
 The `vice-build` stage of the `Dockerfile` builds VICE 3.10 headless from the
 release tarball, pinned by SHA-256. It builds `x64sc`, `x128` and `c1541`, and
 copies VICE's own `data/C64`, `C128` and `DRIVES` ROMs into `/opt/vice`. The
-`test-vice` stage adds `/opt/vice` to the test image.
+`test-vice` stage adds `/opt/vice` to the test image, which vice-driver starts as
+a sibling container (`image=`), one per session.
 
 ```sh
 docker build --target test-vice -t nybulah:test-vice .
-docker run --rm nybulah:test-vice python -m pytest -n auto -m vice
+NYBULAH_VICE_IMAGE=nybulah:test-vice python -m pytest -n auto -m vice
 ```
 
-Tests marked `vice` are skipped unless `x64sc` and `x128` are on `PATH`. In CI,
-the `vice` job builds this image and runs them.
+Tests marked `vice` are skipped unless `NYBULAH_VICE_IMAGE` names the image. They
+run where the Docker daemon can bind their disk images: `tmp_path`, or a directory
+under `NYBULAH_VICE_WORKDIR` when set (it must exist on the Docker host). When the
+published binary monitor port is not on this host's loopback, set
+`VICE_DRIVER_HOST` to the address it is reachable at. In CI, the `vice` job builds
+the image and runs the tests on the runner.
 
 ## Pieces
 
+`vice_driver.vice.Vice` starts `x64sc` or `x128` in the container with true drive
+emulation on the units it is given, sound off and every other unit off, and
+connects its `BinMon` client (`mon`); Docker picks the published port, so parallel
+sessions cannot race for one. Its `run_until` resumes the emulator until a CPU
+executes an address. Its `history` decodes the CPU history into a numpy array
+(`vice_driver.history.HISTORY_DTYPE`): the clock, PC, A, X, Y, SP and flags at the
+start of each instruction, and the instruction's bytes. `vice_driver.history.accesses`
+turns that history into register reads and writes, with the value each one loaded
+or stored.
+
 `nybulah.vice`:
 
-- `BinaryMonitor` is a client for the binary monitor protocol (VICE manual,
-  "Binary Monitor"). It can read and write memory in any memspace (0 is the
-  computer, 1-4 are drives 8-11, and I/O can be peeked without side effects or
-  written through the bus), set checkpoints (exec, load or store, stopping or
-  counting), read and set registers, read the CPU history, feed the keyboard,
-  and stop, resume and quit the emulator.
-- `Vice` starts `x64sc` or `x128` with true drive emulation, sound off and every
-  other unit off, and connects to it. VICE binds the binary monitor to a port the
-  system picks, and the harness reads that port from the process's own sockets in
-  `/proc`, so parallel sessions cannot race for a port. Its `run_until` resumes
-  the emulator until a CPU executes an address. Its `history` decodes the CPU history into a numpy
-  array (`HISTORY_DTYPE`): the clock, PC, A, X, Y, SP and flags at the start of
-  each instruction, and the instruction's bytes. `accesses` turns that history
-  into register reads and writes, with the value each one loaded or stored.
 - `DriveMonitor` offers `read`, `write` and `jsr`, the same interface as
   `nybulah.monitor.Monitor`, on an emulated drive, so host code runs unchanged.
   `Mfm1581(DriveMonitor(...), sleep=mon.sleep)` drives the real `mfm_1581`
@@ -61,11 +63,13 @@ the `vice` job builds this image and runs them.
   what it received as the adapter's output, which `MfmStream.parse` reads.
 
 `nybulah.vicebench` runs complete scenarios on a 1581 holding a random D81, and
-prints a JSON report:
+prints a JSON report. The D81 is written into `--workdir`, an existing directory the
+Docker daemon can bind; `--image` defaults to `NYBULAH_VICE_IMAGE`, else
+`nybulah:test-vice`:
 
 ```sh
-python -m nybulah.vicebench writes [--drivecode DIR]
-python -m nybulah.vicebench stream [--drivecode DIR] [--code2 0x0782] [--under DIR] [--head N] [--peers]
+python -m nybulah.vicebench writes --workdir DIR [--image IMAGE] [--drivecode DIR]
+python -m nybulah.vicebench stream --workdir DIR [--image IMAGE] [--drivecode DIR] [--code2 0x0782] [--under DIR] [--head N] [--peers]
 ```
 
 - `writes` runs, on one side:
@@ -168,5 +172,7 @@ waits the intended 20 ms.
   different disk rotation and timer phase. Faults that depend on phase show up
   intermittently.
 - VICE 3.10 crashes on startup when the log is colourised and stdout is not a
-  terminal. The harness passes `+logcolorize`.
+  terminal. vice-driver passes `+logcolorize`.
+- VICE does not check a checkpoint at the instruction it resumes at, so an exec
+  checkpoint on a routine's entry point does not count a call to it.
 

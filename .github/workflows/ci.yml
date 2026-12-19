@@ -116,9 +116,24 @@ jobs:
             type=gha,scope=test
             type=gha,scope=test-vice
           cache-to: type=gha,scope=test-vice,mode=max
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          pip install -e ".[dev]"
+          id=$(docker create nybulah:test-vice)
+          docker cp "$id:/opt/nybulah/drivecode/." nybulah/drivecode/
+          docker rm "$id"
       - name: pytest (VICE)
+        env:
+          NYBULAH_VICE_IMAGE: nybulah:test-vice
+          OMP_NUM_THREADS: 2
+          MKL_NUM_THREADS: 2
+          OPENBLAS_NUM_THREADS: 2
         run: >-
-          docker run --rm nybulah:test-vice python -m pytest -n auto -p no:cacheprovider
+          python -m pytest -n auto -p no:cacheprovider
           tests/test_vice.py tests/test_vice_protocol.py
           --cov=nybulah.vice --cov=nybulah.vicebench --cov-report=term-missing
           --cov-fail-under=85
