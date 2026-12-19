@@ -6,6 +6,7 @@ same clocks at ``clock_hz(ppm)``.
 """
 
 import dataclasses
+import functools
 
 from vagrant_moses import hostprog as hp
 
@@ -104,7 +105,7 @@ class Schedule:
             1 << (row[2] & 0xFF) for _, row in self._split()[1] if row[0] == hp.PUT
         )
 
-    @property
+    @functools.cached_property
     def head(self):
         """Byte 0's frame from the detection, none before it; mark to frame 1."""
         w, own = self.start, self.first or self._split()[0]
@@ -112,9 +113,9 @@ class Schedule:
             raise ValueError("byte 0 changes past its frame")
         own = sorted(own, key=lambda e: e[0])
         rows = self._rows([(max(0, at), row) for at, row in own])
-        return rows + [(hp.MARK, self.period + w, 0)]
+        return hp.prepare(rows + [(hp.MARK, self.period + w, 0)])
 
-    @property
+    @functools.cached_property
     def body(self):
         """Frames 1 to n - 1."""
         inside, over = self._split()
@@ -122,14 +123,14 @@ class Schedule:
         rows = self._rows(
             [(at - w, r) for at, r in inside] + [(at - p - w, r) for at, r in over]
         )
-        return rows + [(hp.MARK, p, 0)]
+        return hp.prepare(rows + [(hp.MARK, p, 0)])
 
-    @property
+    @functools.cached_property
     def tail(self):
         """The frame after the last byte."""
         w, p = self.start, self.period
         over = [(at - p - w, r) for at, r in self._split()[1]]
-        return self._rows(over + [(at - w, r) for at, r in self.last])
+        return hp.prepare(self._rows(over + [(at - w, r) for at, r in self.last]))
 
     def frames(self, burst):
         """Accumulators of the head, the body frames and the tail for burst."""

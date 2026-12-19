@@ -18,7 +18,11 @@ each with its go and SYNC header) run as vagrant-moses host programs
 (`nybulah/adapterprog.py`): one table per byte in whole adapter clocks from
 the SYNC detection, so a crystal error is a clock rate, a fault a flipped
 byte bit and a SYNC slice a bounded wait looped from Python. Samples and
-line changes never precede the detection. `tests/adapterref.py` steps the
+line changes never precede the detection. Each table is prepared once per
+transfer shape. The stream runs in calls up to the first byte that may be
+truncated, or that may overrun the IN banks when a packet can outlast 16
+bytes; every byte goes to the endpoint at its detection time. A missing
+byte fails at the last poll made for it. `tests/adapterref.py` steps the
 same loops poll by poll as the reference they are tested against.
 
 ## Lines and idle state

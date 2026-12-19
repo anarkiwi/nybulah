@@ -19,7 +19,7 @@ from vagrant_moses.drive import WATCHED_MASK
 from vagrant_moses.iec import LINES
 
 from . import adapterprog as prog
-from .opencbm import IEC_CLOCK, IEC_DATA, IEC_SRQ, OpenCBMError
+from .opencbm import IEC_CLOCK, IEC_DATA, OpenCBMError
 from .sim import IEC_LOW, PA_2MHZ, VIA1, Bus, HostGone, IdleDOSDrive, bits
 from .sim import make as make_drive
 from .simhost import SimCBM
@@ -268,6 +268,7 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         self.now, self.ordinal, self._go = 0.0, 0, False
         self.count = Counter()
         self._events = []
+        self._tables = {}
 
     @property
     def cyc(self):
@@ -466,21 +467,42 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         return BurstTiming(f or round(16 * self.timing.cyc), via=self.timing.via)
 
     def _run(self, ops, n, data=None, **kw):
-        """``run_host`` on the drive, the bus told the lines and SRQ rises it left (a
-        first call starts from the host's lines at the drive's now, not at its origin).
-        """
-        if "after" in kw:
-            before = kw["after"].releases[SRQ_LINE]
-        else:
-            held = bool(self.bus.host_lines & IEC_SRQ)
-            before = int(self.drive.host_lines["srq"]) - held
+        """``run_host`` on the drive, the bus told the lines and SRQ rises it left."""
+        before = kw["after"].releases[SRQ_LINE] if "after" in kw else 0
         r = self.drive.run_host(ops, n, data, **kw)
         self.bus.hosted(r.host_low, r.releases[SRQ_LINE] - before)
         return r
 
+    def _prepared(self, key, build):
+        """build()'s tables, made once per transfer shape key."""
+        if key not in self._tables:
+            self._tables[key] = build()
+        return self._tables[key]
+
+    def _sync_tables(self, go, line, found):
+        """Prepared go and SYNC wait, retract and next slice tables, each then found."""
+        poll, part = prog.clocks(self.timing.poll), prog.clocks(self.timing.slice)
+        grace = prog.clocks(GRACE * self.timing.cyc)
+        g, w = IEC_LOW[go], IEC_LOW[line]
+        head = [
+            (hp.OUT, g, 0),
+            hp.wait(w, 0, 0, poll, part // poll + 1),
+            hp.wait(w, w, 0, poll, part // poll + 1, cont=True),
+        ]
+        retract = [
+            (hp.AT, part),
+            (hp.OUT, 0, g),
+            hp.wait(w, w, part, poll, grace // poll + 1),
+        ]
+        again = [(hp.AT, part + grace), (hp.MARK, 0, 1)]
+        found = list(found)
+        return part + grace, tuple(
+            hp.prepare(t + found) for t in (head, retract, again + head)
+        )
+
     def _go_sync(self, n, go, line, found, data=None):
-        """Assert go, wait for SYNC (line released, then asserted) and run found, as
-        host programs retracting go on slices: (result, clock, run_host options)."""
+        """Assert go, wait for SYNC (line released, then asserted) and run the prepared
+        found, as host programs retracting go on slices: (result, clock, options)."""
         if self.gap:
             self.idle(self.gap)
         span = range(self.ordinal, self.ordinal + n)
@@ -491,33 +513,23 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         start += sum(self.pause.pop(i, 0.0) for i in span)
         clk = prog.Clock(start, prog.clock_hz(self.ppm))
         kw = {"sync": prog.clocks(self.timing.sync), "clock_hz": clk.hz}
-        poll, part = prog.clocks(self.timing.poll), prog.clocks(self.timing.slice)
-        grace = prog.clocks(GRACE * self.timing.cyc)
-        g, w = IEC_LOW[go], IEC_LOW[line]
-        head = [
-            (hp.OUT, g, (prog.CLK | prog.DATA | prog.SRQ) & ~g),
-            hp.wait(w, 0, 0, poll, part // poll + 1),
-            hp.wait(w, w, 0, poll, part // poll + 1, cont=True),
-        ]
-        retract = [
-            (hp.AT, part),
-            (hp.OUT, 0, g),
-            hp.wait(w, w, part, poll, grace // poll + 1),
-        ]
-        r = self._run(head + found, 1, data, at_us=start, **kw)
+        key = ("sync", go, line, self.timing, found)
+        each, (head, retract, again) = self._prepared(
+            key, lambda: self._sync_tables(go, line, found)
+        )
+        r = self._run(head, 1, data, at_us=start, **kw)
         slices = 0
         while r.why == "timeout":
             self.count["retracts"] += 1
-            r = self._run(retract + found, 1, data, after=r, **kw)
+            r = self._run(retract, 1, data, after=r, **kw)
             if r.why != "timeout":
                 break
             slices += 1
-            self.now = clk.us(slices * (part + grace))
+            self.now = clk.us(slices * each)
             if self.now - start > self.timing.timeout:
                 self._advance(self.now)
                 raise XTimeout("no SYNC from drive")
-            again = [(hp.AT, part + grace), (hp.MARK, 0, 1)]
-            r = self._run(again + head + found, 1, data, after=r, **kw)
+            r = self._run(again, 1, data, after=r, **kw)
         self._ended(r, "done", "match")
         self._go = False
         self.ordinal += n
@@ -536,29 +548,49 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         """Rows releasing go after the SYNC detection."""
         return [(hp.AT, FOUND_AT), (hp.OUT, 0, IEC_LOW[go])]
 
+    @staticmethod
+    def _xb_read_tables(bt, skew):
+        rows = []
+        for off, (d, c) in zip(bt.sample, XB_SEND_PAIRS):
+            at = max(FOUND_AT, off + skew)
+            rows += [(hp.AT, at), (hp.GET, prog.DATA, d), (hp.GET, prog.CLK, c)]
+        rows.append((hp.MARK, bt.send_period, 0))
+        return hp.prepare(SimX._found(IEC_DATA)), hp.prepare(rows)
+
     def xb_read(self, size, f=None):
         """Drive -> host burst transfer of size bytes (f defaults to the timing's
         drive clock, as x_read does)."""
         bt, skew = self._burst_timing(f), prog.clocks(self.skew)
-        body = []
-        for off, (d, c) in zip(bt.sample, XB_SEND_PAIRS):
-            at = max(FOUND_AT, off + skew)
-            body += [(hp.AT, at), (hp.GET, prog.DATA, d), (hp.GET, prog.CLK, c)]
-        body.append((hp.MARK, bt.send_period, 0))
+        tables = self._prepared(
+            ("xb_read", bt, skew), lambda: self._xb_read_tables(bt, skew)
+        )
+        return self._read_program(size, IEC_DATA, IEC_CLOCK, tables, XB_SEND_PAIRS)
+
+    def _read_program(  # pylint: disable=too-many-arguments
+        self, size, go, line, tables, pairs, head=0, invert=0
+    ):
+        """Drive -> host transfer in bursts of the prepared (found, body) tables, found
+        reading the first head bytes, each byte xor invert; pairs[k] are the byte bits
+        pair k carries. A byte whose wait runs out fails at its last poll."""
+        found, body = tables
         out = bytearray()
         while len(out) < size:
             n, first = min(XB_BURST, size - len(out)), self.ordinal
             try:
-                r, clk, kw = self._go_sync(
-                    n, IEC_DATA, IEC_CLOCK, self._found(IEC_DATA)
-                )
+                r, clk, kw = self._go_sync(n, go, line, found)
             except (XTimeout, HostGone) as e:
                 raise self._fail(e, out)
-            r = self._ended(self._run(body, n, after=r, **kw), "done")
+            got = r.data[:head]
+            if n > head:
+                r = self._run(body, n - head, after=r, **kw)
+                got += r.data
             out += bytes(
-                b ^ prog.flips(self.faults, first + i, XB_SEND_PAIRS)
-                for i, b in enumerate(r.data)
+                b ^ invert ^ prog.flips(self.faults, first + i, pairs)
+                for i, b in enumerate(got)
             )
+            if self._ended(r, "done", "timeout").why == "timeout":
+                self.now = r.state.last_poll_us
+                raise self._fail(XError("byte missing"), out)
             self.now = clk.us(r.state.h - kw["sync"]) + self.timing.turn
         return bytes(out)
 
@@ -601,6 +633,13 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
     def xb_write(self, data, f=None):
         """Host -> drive burst transfer."""
         bt, skew = self._burst_timing(f), prog.clocks(self.skew)
+        sched = self._prepared(
+            ("xb_write", bt, skew), lambda: self._xb_schedule(bt, skew)
+        )
+        self._write_program(data, sched, XB_RECV_PAIRS)
+
+    @staticmethod
+    def _xb_schedule(bt, skew):
         period, ch = bt.recv_period, bt.change
 
         def pair(at, k):
@@ -611,13 +650,12 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
             )
 
         rest = pair(ch[1], 1) + pair(ch[2], 2) + pair(ch[3], 3)
-        sched = prog.Schedule(
+        return prog.Schedule(
             period,
             pair(ch[4] - period, 0) + rest,
             ((ch[5] - period + skew, (hp.OUT, 0, prog.DATA | prog.CLK)),),
             pair(ch[0], 0) + rest,
         )
-        self._write_program(data, sched, XB_RECV_PAIRS)
 
     def xb2_read(self, size):
         """Burst read timed for a 1571 at 2 MHz."""

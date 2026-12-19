@@ -139,21 +139,7 @@ def test_data_skews_past_the_margins_match_the_reference(lag):
     same(*pair)
 
 
-@pytest.mark.parametrize(
-    "slice_us",
-    [
-        60.0,
-        200.0,
-        pytest.param(
-            100.0,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="vagrant-moses: a timed-out WAIT leaves the drives past its last "
-                "poll, so the retract lands after an access the reference's sees it",
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("slice_us", [60.0, 80.0, 100.0, 120.0, 150.0, 200.0])
 def test_slices_pauses_and_gaps_match_the_reference(slice_us):
     pair, mon_of = both(lambda: xb_session(fw=10, slice_us=slice_us))
     for cbm in pair:
@@ -252,7 +238,7 @@ def test_usb_bytes_ahead_of_an_edge_need_no_time(seed):
     rng = np.random.default_rng(seed)
     usb, t, codes = UsbIn(700, 40.0), 0.0, []
     while not codes:
-        n = usb.ahead()
+        n = usb.ahead(0.0)
         assert n >= 1
         for i in range(n):
             t += 20.0
@@ -261,6 +247,24 @@ def test_usb_bytes_ahead_of_an_edge_need_no_time(seed):
             assert code is None or i == n - 1
             codes += [code] if code is not None else []
     assert codes == [fmt.A_TRUNCATED]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_usb_bytes_a_gap_apart_never_overrun(seed):
+    """With a packet in 16 gaps, bytes at least a gap apart go through, each call to
+    the last ahead lets through, until one is truncated."""
+    rng = np.random.default_rng(seed)
+    gap = 2.0 + rng.random()
+    usb, t, codes, calls = UsbIn(700, 16 * gap - 1e-9), 0.0, [], 0
+    while not codes:
+        n, calls = usb.ahead(gap), calls + 1
+        for i in range(n):
+            t += gap * (1 + float(rng.choice([0.0, 0.0, 0.5])))
+            b, meta = int(rng.choice([0, 0x55, 0xFF])), bool(rng.random() < 0.3)
+            code = usb.put(t, b, meta)
+            assert code is None or i == n - 1
+            codes += [code] if code is not None else []
+    assert codes == [fmt.A_TRUNCATED] and calls < 6
 
 
 def test_a_schedule_refuses_a_first_byte_past_its_frame():

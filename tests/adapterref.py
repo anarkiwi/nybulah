@@ -25,7 +25,7 @@ class Adapter:
         self.clk = prog.Clock(origin, prog.clock_hz(sim.ppm))
         self.sync = prog.clocks(sim.timing.sync)
         self.held = IEC_LOW[sim.bus.host_lines]
-        self.rises = 0
+        self.rises = self.last = 0
 
     def _to(self, t):
         if not self.d.halted:
@@ -47,9 +47,10 @@ class Adapter:
         self.d.set_host_low(new, at_us=t)
 
     def poll(self, mask, low, first, period, polls):
-        """(first clock from first seeing the lines in mask read low, polls left)."""
+        """(first clock from first seeing the lines in mask read low, polls left);
+        last is the clock of the last poll made."""
         for i in range(polls):
-            c = first + i * period
+            c = self.last = first + i * period
             if self.read(c) & mask == low:
                 return c, polls - i - 1
             settled = round(self.d.settled_us * 1000)
@@ -58,12 +59,11 @@ class Adapter:
         return None, 0
 
     def edge(self, mask, first, period, polls):
-        """(The poll seeing mask released, then held, in polls polls from first; the
-        one seeing it released)."""
+        """The poll seeing mask released, then held, in polls polls from first."""
         c, left = self.poll(mask, 0, first, period, polls)
         if c is None:
-            return None, None
-        return self.poll(mask, mask, c + period, period, left)[0], c
+            return None
+        return self.poll(mask, mask, c + period, period, left)[0]
 
     def done(self):
         """Hand the bus the lines left held and the SRQ releases made."""
@@ -86,7 +86,7 @@ def go_sync(sim, n, go, line):
     base, slices = 0, 0
     while True:
         a.out(base, g, ALL & ~g)
-        c = a.edge(w, base, poll, part // poll + 1)[0]
+        c = a.edge(w, base, poll, part // poll + 1)
         if c is not None:
             break
         sim.count["retracts"] += 1
@@ -196,13 +196,11 @@ def srq_read(sim, size, f=None):
         for i in range(n):
             floor = FOUND_AT if i == 0 else 0
             if i:
-                det, released = a.edge(
-                    prog.SRQ, det + st.start + skew, SRQ_POLL, st.polls
-                )
+                det = a.edge(prog.SRQ, det + st.start + skew, SRQ_POLL, st.polls)
                 if det is None:
                     a.done()
-                    sim.now = a.clk.us(at if released is None else released)
-                    raise sim._fail(XError("SRQ byte missing"), out)
+                    sim.now = a.clk.us(a.last)
+                    raise sim._fail(XError("byte missing"), out)
             b = 0
             for j, off in enumerate(st.sample):
                 at = det + max(floor, off + skew)
@@ -262,7 +260,7 @@ def srq2_stream(sim, size, packet_us=USB_PACKET_US, frame=None):
         if code is None:
             det = a.poll(prog.SRQ, prog.SRQ, det + frame, st.poll, polls)[0]
             if det is None:
-                code, at = fmt.A_TIMEOUT, at + STREAM_TIMEOUT_US
+                code, at = fmt.A_TIMEOUT, a.clk.us(a.last)
         if code is not None:
             break
     a.done()
