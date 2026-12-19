@@ -21,6 +21,7 @@ from nybulah.monitor import Monitor, drivecode
 from nybulah.nibbler import CODE_BASE, CODE_SIZE, SENSE_STREAM, STREAM_TICKS, STREAM_ZP
 from nybulah.nibbler import Capture, Nibbler, TrackError, index_sense
 from nybulah.sim import CIA_1581 as CIA
+from nybulah.sim import PA_2MHZ, VIA1
 from nybulah.simdisk import g64_media, log_bytes, media, sync_track
 from nybulah.simsrq import SR_PERIOD, UsbIn
 from nybulah.simx import XError
@@ -250,6 +251,26 @@ def test_index_after_a_stray_wd_command(g64, stray):
     ram = nib.capture(36, start="index", timing="none")
     assert ram.status == 0 and index_sense(ram) == (0, None)
     assert drive.wd.violations == 0 and drive.wd.command == 0x18
+
+
+def test_session_returns_a_2mhz_dos_to_2mhz(g64):
+    """A nibbler opened under a DOS at 2 MHz works at 1 MHz between streams and the
+    monitor hands the drive back at 2 MHz."""
+    cbm = simsrq.make(
+        1.0, rise=1.0, dev=9, firmware=12, disk=g64_media(g64), halftrack=36
+    )
+    cbm.drive.poke(VIA1 + 1, cbm.drive.peek(VIA1 + 1) | PA_2MHZ)
+    mon = Monitor(cbm, 9, "s4", clock=lambda: cbm.now * 1e-6)
+    mon.start()
+    nib = Nibbler(mon, "1571", stepms=1, settle_ms=1, spinup_s=0, sleep=lambda s: None)
+    with nib:
+        assert not mon.link.fast and cbm.drive.hz == 1_000_000
+        cap = nib.stream(36)
+        assert cap.stream_status == {"adapter": "done", "drive": "done"}
+    assert not mon.link.fast and cbm.drive.hz == 1_000_000
+    mon.stop()
+    cbm.settle()
+    assert cbm.drive.hz == 2_000_000 and cbm.drive.peek(VIA1 + 1) & PA_2MHZ
 
 
 def test_killer_track_ends_at_the_index():
