@@ -1,18 +1,20 @@
 """1581 drive code on VICE's emulated drive: write and stream scenarios with traces.
 
-``python -m nybulah.vicebench writes|stream [--drivecode DIR]`` runs this tree's drive
-code, or another build's, and prints a JSON report (docs/vice.md).
+``python -m nybulah.vicebench writes|stream --workdir DIR [--drivecode DIR]`` runs this
+tree's drive code, or another build's, and prints a JSON report (docs/vice.md).
 """
 
 import argparse
 import json
+import os
 import pathlib
-import shutil
 import sys
-import tempfile
 
 import numpy as np
 from vagrant_moses.images import d81, mfm
+from vice_driver import history as vh
+from vice_driver.binmon import CHECK_STORE, BinmonError
+from vice_driver.vice import Vice, memspace
 
 from . import r1581, vice
 from . import mfmstream as ms
@@ -20,7 +22,7 @@ from .analysis.mfm import ST_DELETED, ST_DRQ, ST_LOST, plan_track, rle
 from .monitor import drivecode
 
 UNIT = 9
-SPACE = vice.memspace(UNIT)
+SPACE = memspace(UNIT)
 IO_1581 = {
     **{0x4000 + i: n for i, n in enumerate("PRA PRB DDRA DDRB".split())},
     **{0x4004 + i: n for i, n in enumerate("TALO TAHI TBLO TBHI".split())},
@@ -57,7 +59,7 @@ def io_trace(history, regs=None):
     regs = IO_1581 if regs is None else regs
     out = []
     for lo in sorted({a & ~0xFFF for a in regs}):
-        at, addr, value = vice.accesses(history, lo, lo + IO_SPAN - 1)
+        at, addr, value = vh.accesses(history, lo, lo + IO_SPAN - 1)
         out += zip(at.tolist(), addr.tolist(), value.tolist())
     out.sort()
     return [
@@ -79,8 +81,8 @@ def wd_commands(history):
     the first status read showing DRQ and to the first data register access, the
     data accesses, the longest gap between them after the second (and the PCs run in
     it), the last status."""
-    at, addr, value = vice.accesses(history, WD_STATUS, WD_DATA)
-    store = np.isin(history["op"][at, 0], sum(vice.STORES.values(), ()))
+    at, addr, value = vh.accesses(history, WD_STATUS, WD_DATA)
+    store = np.isin(history["op"][at, 0], sum(vh.STORES.values(), ()))
     clock = history["clock"][at].astype(np.int64)
     cmds = np.flatnonzero(store & (addr == WD_STATUS))
     bounds = np.append(cmds[1:], len(at))
@@ -125,24 +127,40 @@ def summarise(trace, limit=40):
 
 
 class Bench:
-    """VICE with a 1581 on UNIT holding a D81, the drive parked under a DriveMonitor
-    and an opened :class:`r1581.Mfm1581` on it; ``receiver`` on x128."""
+    """VICE with a 1581 on UNIT holding the D81 disk, written into workdir (an existing
+    directory Docker can bind), the drive parked under a DriveMonitor and an opened
+    :class:`r1581.Mfm1581` on it; ``receiver`` on x128. ``container`` keywords go to
+    :class:`vice_driver.vice.Vice` (``image``, ``network`` ...)."""
 
     def __init__(  # pylint: disable=too-many-arguments
-        self, image, code=None, machine="x64sc", receiver=False, peers=None
+        self,
+        disk,
+        workdir,
+        code=None,
+        machine="x64sc",
+        receiver=False,
+        peers=None,
+        **container,
     ):
-        self._tmp = pathlib.Path(tempfile.mkdtemp(prefix="vicebench-"))
-        self.path = self._tmp / "disk.d81"
-        self.path.write_bytes(d81.write_d81(image))
+        self.path = pathlib.Path(workdir) / "disk.d81"
+        self.path.write_bytes(d81.write_d81(disk))
         self.load = loader(code)
-        self.vice = vice.Vice({**(peers or {}), UNIT: ("1581", self.path)}, machine)
+        self.vice = Vice(
+            {**(peers or {}), UNIT: ("1581", str(self.path))},
+            machine,
+            **container,
+        )
         self.receiver = None
-        if receiver:
-            self.receiver = vice.C128Receiver(self.vice, self.load("vicerx_c128"))
-            self.receiver.start()
-        self.mon = vice.DriveMonitor(self.vice, UNIT).start()
-        self.drive = r1581.Mfm1581(self.mon, sleep=self.mon.sleep, loader=self.load)
-        self.drive.open()
+        try:
+            if receiver:
+                self.receiver = vice.C128Receiver(self.vice, self.load("vicerx_c128"))
+                self.receiver.start()
+            self.mon = vice.DriveMonitor(self.vice, UNIT).start()
+            self.drive = r1581.Mfm1581(self.mon, sleep=self.mon.sleep, loader=self.load)
+            self.drive.open()
+        except BaseException:
+            self.vice.close()
+            raise
 
     def place(self, cylinder, side):
         """Motor on, bounded Restore from the ID's cylinder, seek, side."""
@@ -158,9 +176,8 @@ class Bench:
         return d81.read_d81(self.path.read_bytes())
 
     def close(self):
-        """Quit the emulator and drop the disk."""
+        """Quit the emulator."""
         self.vice.close()
-        shutil.rmtree(self._tmp, ignore_errors=True)
 
     def __enter__(self):
         return self
@@ -199,7 +216,9 @@ def write_sectors_case(bench, cylinder, rows, deleted):
     }
 
 
-def writes(code=None, cylinder=39, side=0, seed=1):
+def writes(
+    workdir, code=None, cylinder=39, side=0, seed=1, **container
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments
     """Write Track (a pattern, then the standard layout), Write Sector (data marks,
     then deleted marks) on one side; the D81 VICE writes back is checked against
     the last sectors written and the rest of the disk."""
@@ -207,7 +226,7 @@ def writes(code=None, cylinder=39, side=0, seed=1):
     rng = np.random.default_rng(seed + 1)
     rows = rng.integers(0, 0xF5, (mfm.SECTORS, mfm.SECTOR_BYTES), dtype=np.uint8)
     report = {"cylinder": cylinder, "side": side}
-    bench = Bench(image, code)
+    bench = Bench(image, workdir, code, **container)
     try:
         bench.place(cylinder, side)
         report["pattern"] = write_track_case(
@@ -249,6 +268,7 @@ def stream_code(code, list_block, tmo, code2):
 
 
 def stream(  # pylint: disable=too-many-locals,too-many-arguments
+    workdir,
     code=None,
     cylinder=39,
     side=0,
@@ -260,6 +280,7 @@ def stream(  # pylint: disable=too-many-locals,too-many-arguments
     seed=1,
     peers=False,
     index_waits=0,
+    **container,
 ):
     """Read Track streamed by mfmstream_1581 (from code) to the emulated C128, the
     head placed by the mfm_1581 of under, called with the zero page the monitor's J
@@ -269,7 +290,13 @@ def stream(  # pylint: disable=too-many-locals,too-many-arguments
     and at the end). index_waits index edge waits run first."""
     image = random_d81(seed)
     with Bench(
-        image, under, "x128", receiver=True, peers=BUS_PEERS if peers else None
+        image,
+        workdir,
+        under,
+        "x128",
+        receiver=True,
+        peers=BUS_PEERS if peers else None,
+        **container,
     ) as bench:
         bench.place(cylinder, side)
         entries = [ms.entry(ms.OP_INDEX, rep=index_waits)] if index_waits else []
@@ -287,7 +314,7 @@ def stream(  # pylint: disable=too-many-locals,too-many-arguments
         try:
             a, x, y = bench.mon.finish()
             returned = {"a": _status(a), "x": x, "y": _status(y)}
-        except vice.ViceError as e:
+        except BinmonError as e:
             returned = {"error": str(e)}
         history = bench.mon.history()
         data, lines = bench.receiver.received()
@@ -343,20 +370,23 @@ def _head(bench, count):
     """The drive history from the call to its count-th SDR store: a store checkpoint
     stops the emulator at each (the receiver's port reads keep the drive in step)."""
     if not count:
-        return np.zeros(0, vice.HISTORY_DTYPE)
+        return np.zeros(0, vh.HISTORY_DTYPE)
     mon = bench.vice.mon
-    cp = mon.checkpoint(IO_SDR, op=vice.OP_STORE, space=SPACE)
+    cp = mon.checkpoint_set(
+        IO_SDR, op=CHECK_STORE, stop_when_hit=True, memspace=SPACE
+    ).checknum
     parts = []
     try:
         for _ in range(count):
-            mon.resume()
-            if not mon.wait_stopped(bench.mon.call_timeout):
-                mon.stop()
+            try:
+                mon.wait_for_checkpoint(cp, bench.mon.call_timeout)
+            except BinmonError:
+                mon.ping()
                 break
             parts.append(bench.mon.history())
     finally:
-        mon.delete(cp)
-    rows = np.concatenate(parts) if parts else np.zeros(0, vice.HISTORY_DTYPE)
+        mon.checkpoint_delete(cp)
+    rows = np.concatenate(parts) if parts else np.zeros(0, vh.HISTORY_DTYPE)
     _, first = np.unique(rows["clock"], return_index=True)
     return rows[first]
 
@@ -378,6 +408,16 @@ def main(argv=None):
     """CLI: the writes or stream scenario as JSON."""
     parser = argparse.ArgumentParser(prog="python -m nybulah.vicebench")
     parser.add_argument("scenario", choices=("writes", "stream"))
+    parser.add_argument(
+        "--workdir",
+        required=True,
+        help="existing directory for the D81, bound by Docker",
+    )
+    parser.add_argument(
+        "--image",
+        default=os.environ.get(vice.IMAGE_ENV, vice.DEFAULT_IMAGE),
+        help="the VICE image (the Dockerfile's test-vice stage)",
+    )
     parser.add_argument("--drivecode", help="directory of another build's .bin files")
     parser.add_argument("--under", help="stream: the build that places the head")
     parser.add_argument("--head", type=int, default=0, help="stream: SDR writes traced")
@@ -395,9 +435,12 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     if args.scenario == "writes":
-        report = writes(args.drivecode, args.cylinder, args.side)
+        report = writes(
+            args.workdir, args.drivecode, args.cylinder, args.side, image=args.image
+        )
     else:
         report = stream(
+            args.workdir,
             args.drivecode,
             args.cylinder,
             args.side,
@@ -407,6 +450,7 @@ def main(argv=None):
             head_writes=args.head,
             peers=args.peers,
             index_waits=args.index_waits,
+            image=args.image,
         )
     json.dump(report, sys.stdout, indent=1)
     sys.stdout.write("\n")

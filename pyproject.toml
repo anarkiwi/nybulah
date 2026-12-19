@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nybulah"
-version = "0.2.0"
+version = "0.3.0"
 description = "Commodore 1541/1571 nibbler over OpenCBM without a parallel cable"
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.12"
-dependencies = ["numpy>=1.26", "numba>=0.60", "tqdm>=4.66", "vagrant-moses[images]>=0.40.1"]
+dependencies = ["numpy>=1.26", "numba>=0.60", "tqdm>=4.66", "vagrant-moses[images]>=0.40.1", "vice-driver[numpy]>=0.7.0"]
 
 [project.optional-dependencies]
 viz = ["matplotlib>=3.8", "pillow>=10.1"]
@@ -40,7 +40,7 @@ disable = ["missing-module-docstring", "missing-function-docstring", "import-out
 testpaths = ["tests"]
 markers = [
     "slow: whole-disk simulations",
-    "vice: drive code on VICE (x64sc, x128 on PATH: the test-vice image)",
+    "vice: drive code on VICE in Docker (NYBULAH_VICE_IMAGE: the test-vice image)",
 ]
 
 [tool.pysayme]
