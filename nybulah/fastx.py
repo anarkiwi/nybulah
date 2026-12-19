@@ -28,6 +28,11 @@ CLOCK_CODE = {
 CLOCK_TAIL = bytes([0x8D]) + struct.pack("<H", VIA1PA) + b"\x60"
 
 
+def clock_code(fast):
+    """Drive routine that runs a 1571 at 2 MHz (fast) or 1 MHz and returns."""
+    return CLOCK_CODE[fast] + CLOCK_TAIL
+
+
 def xsum(data):
     """Block check of sendblk/recvblk: (s1, s2) over bytes or per-byte addends."""
     if isinstance(data, np.ndarray):
@@ -80,7 +85,7 @@ class XLink(S1Link):
         """
         if fast == self.fast:
             return
-        code = CLOCK_CODE[fast] + CLOCK_TAIL
+        code = clock_code(fast)
         addr = BASE + len(self.mon.code)
         if addr + len(code) > 0x0800:
             raise ValueError("no room for the clock switch after the monitor")
