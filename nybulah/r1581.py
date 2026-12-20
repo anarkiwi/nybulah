@@ -6,18 +6,18 @@ pulses than the estimate) and Seek from the homed track register, at most MAX_CY
 
 import contextlib
 import math
-import struct
 import time
 
 import numpy as np
 from tqdm import tqdm
+from xumer.errors import XumerError
 from vagrant_moses.images import mfm
 from vagrant_moses.images.mfmcap import ST_CRC, MfmCapture
 
 from . import mfmstream as ms
 from .analysis.mfm import ST_RNF
 from .link import WATCHDOG_IDLE_S, WATCHDOG_S, HandshakeTimeout
-from .monitor import Monitor, drivecode
+from .monitor import open_session as Monitor, drivecode
 from .opencbm import flags
 
 CODE_BASE, CODE2, SPLIT = 0x0300, 0x0782, 0x0200
@@ -143,9 +143,8 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
 
     @property
     def streaming(self):
-        """Reads stream (s4 and xum1541 firmware v12)."""
-        supports = getattr(self.mon.cbm, "supports", None)
-        return self.mon.protocol == "s4" and bool(supports and supports("stream"))
+        """Reads stream (s4 and xumer)."""
+        return getattr(self.mon, "streaming", False)
 
     def _load(self, name):
         if self._overlay != name:
@@ -344,26 +343,24 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
     def stream(self, entries):
         """Run a command list (:func:`mfmstream.entry`) streaming: MfmStream."""
         if not self.streaming:
-            raise TrackError("streaming needs s4 and xum1541 firmware v12")
+            raise TrackError("streaming needs s4 and xumer")
         revs = 2 + sum(_revs(e) * (e[3] & ms.REP_MAX) for e in entries)
         self._load(STREAM_CODE)
         self.mon.write(self._p, ms.command_list(entries))
-        size = 64 * math.ceil(2 * revs * (mfm.TRACK_BYTES + 64) / 64)
+        size = revs * (mfm.TRACK_BYTES + 64)
         mon = self.mon
         tmo = self._tmo(RNF_REVS + 1)
         self.mon.write(self._p + LIST_TMO, bytes([tmo]))
-        mon.transact(b"J" + struct.pack("<H", CODE_BASE))
         t0 = mon.clock()
-        raw = mon.cbm.srq2_stream(size)
+        reps = sum(e[3] & ms.REP_MAX for e in entries)
+        stream_us = (reps * tmo + FORCE_WRAPS) * TB_WRAP_US
+        raw, reply = mon.capture(CODE_BASE, size, stream_us / 1e6)
         elapsed = mon.clock() - t0
-        reply = mon.link.response(3)
-        mon.touch()
         got = ms.MfmStream.parse(raw, reply)
         got.elapsed_s = round(elapsed, 6)
         if not got.in_step:
             mon.running = False
-            reps = sum(e[3] & ms.REP_MAX for e in entries)
-            got.state = self._dos_state((reps * tmo + FORCE_WRAPS) * TB_WRAP_US)
+            got.state = self._dos_state(stream_us)
             raise StreamLost(
                 f"stream ended {got.adapter}, drive out of step", _meta(got)
             )
@@ -383,8 +380,8 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
         error = None
         for i in tqdm(range(tries), desc="drive state", unit="try", leave=False):
             try:
-                raw = self.mon.cbm.download(self.mon.dev, STATE_AT, STATE_LEN)
-            except (IOError, ValueError) as e:
+                raw = self.mon.cbm.dos.read_memory(self.mon.dev, STATE_AT, STATE_LEN)
+            except (IOError, ValueError, XumerError) as e:
                 error = f"{type(e).__name__}: {e}"
                 wait(WATCHDOG_S)
                 continue
@@ -525,10 +522,12 @@ def invalidate(cbm, dev, sleep=None, clock=time.monotonic):
     """Run DOS job $82 (controller reset: cache invalidated, no head motion) through
     the documented job queue and wait for it; True when it finished."""
     sleep = sleep or time.sleep
-    cbm.upload(dev, DOS_JOBS, bytes([JOB_RESET]))
+    cbm.dos.write_memory(
+        dev, DOS_JOBS, bytes([JOB_RESET]), allow_disk_write=True, confirm=True
+    )
     deadline = clock() + JOB_WAIT_S
     while clock() < deadline:
-        if cbm.download(dev, DOS_JOBS, 1)[0] < JOB_DONE:
+        if cbm.dos.read_memory(dev, DOS_JOBS, 1)[0] < JOB_DONE:
             return True
         sleep(0.05)
     return False

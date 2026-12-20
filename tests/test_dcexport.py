@@ -5,6 +5,7 @@ import struct
 import pytest
 
 from nybulah import cli, dcexport, simsrq
+from nybulah import drivecode as layout
 from nybulah.monitor import BASE, Monitor, drivecode
 from nybulah.sim import PA_2MHZ, VIA1
 
@@ -94,11 +95,11 @@ def test_cli_writes_without_an_adapter(tmp_path, capsys):
 
 
 def test_layout_errors():
-    assert dcexport.segments(b"\0" * 3, 0x300, (512, 0x60)) == [
+    assert layout.segments(b"\0" * 3, 0x300, (512, 0x60)) == [
         {"address": 0x300, "offset": 0, "size": 3}
     ]
     with pytest.raises(ValueError, match="outside"):
-        dcexport.address_of([{"address": 0x300, "offset": 0, "size": 3}], 3)
-    tagged = dcexport.Program("x", "1581", "srq", (2,), "prep", params=(b"NYZZ", ()))
+        layout.address_of([{"address": 0x300, "offset": 0, "size": 3}], 3)
+    tagged = layout.Program("x", "1581", "srq", (2,), "prep", params=(b"NYZZ", ()))
     with pytest.raises(ValueError, match="NYZZ"):
-        dcexport.param_addresses(tagged, b"\0", [])
+        layout.param_addresses(tagged, b"\0", [])

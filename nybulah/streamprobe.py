@@ -1,4 +1,4 @@
-"""1571 or 1581 single-track stream probe (s4, xum1541 firmware v12); never bumps.
+"""1571 or 1581 single-track stream probe (s4, xumer); never bumps.
 
 Homes through Nibbler.home within --max-steps outward steps (homeprobe's plan),
 streams one track and prints how it ended, its bytes, index edges and syncs.
@@ -12,7 +12,7 @@ import numpy as np
 from vagrant_moses.images.mfmcap import save_captures
 
 from . import disk1581, homeprobe, r1581
-from .monitor import Monitor
+from .monitor import open_session as Monitor
 from .nibbler import MAX_HALFTRACK, STREAM_REVS, Nibbler
 from .ramcheck import locate
 from .ramprobe import identify_model

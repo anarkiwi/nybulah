@@ -5,6 +5,7 @@ and the vicebench CLI."""
 import struct
 
 from vice_driver.history import parse_history
+from xumer.stream import parse
 
 from nybulah import mfmstream as ms
 from nybulah import r1581, vice
@@ -88,12 +89,11 @@ def test_wd_commands_gaps():
 
 
 def test_adapter_raw_parses_as_a_stream():
-    """Received bytes with CLK reads frame as the adapter's output: metadata escaped,
-    data zero escaped, the done code at the end."""
+    """CLK marks metadata independently of zero-valued data."""
     data = [ms.M_START, 0x00, 0x55, 0x40]
     lines = [0x00, 0xC7, 0xC7, 0x87]
     raw = vice.adapter_raw(data, lines)
-    assert raw == bytes([0, ms.M_START, 0, 0, 0x55, 0, 0x40, 0, 0x80])
+    assert parse(raw).data.tolist() == [0, 0x55]
     got = ms.MfmStream.parse(raw)
     assert (got.adapter, got.drive_end) == ("done", "done")
 

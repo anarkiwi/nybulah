@@ -1,10 +1,9 @@
 """Raw track capture and write through any monitor transport (drive/track.s host side),
-and streaming capture on a 1571 with xum1541 firmware v12 (drive/stream.s)."""
+and streaming capture on a 1571 with xumer (drive/stream.s)."""
 
 import dataclasses
 import json
 import math
-import struct
 import time
 
 import numpy as np
@@ -21,10 +20,10 @@ from vagrant_moses.images.sector import header_tracks
 
 from . import passes, tss
 from . import stream as fmt
-from .monitor import drivecode
+from .drivecode import CODE_BASE, drivecode
 
 CPU_HZ = 1_000_000
-CODE_BASE, CODE_SIZE = 0x0300, 0x0200
+CODE_SIZE = 0x0200
 PREP, READ = CODE_BASE, CODE_BASE + 3
 ZP, ZP_PARAMS, ZP_SIZE = 0x60, 17, 34
 PARAMS = tuple("pbset side steps stepms settle mode npages kind alen".split())
@@ -43,7 +42,7 @@ USER_STARTS = ("now", "sync", "index")
 BITS, TB, TS = 0, 1, 2
 TIMING = {"full": (TB, TS), "syncs": (TS,), "nosyncs": (), "none": ()}
 CAPTURE_VERSION = 2
-STREAM_VERSION = 4
+STREAM_VERSION = 5
 WD_INDEX = 0x02
 
 VIA1PA, T2CL, ACR1 = 0x1801, 0x1808, 0x180B
@@ -122,7 +121,7 @@ class Capture:  # pylint: disable=too-many-instance-attributes
 
     Records hold raw drive output, so save/load is lossless and everything else is
     derived. ``base``: BITS index of TB/TS byte 0 (-1: by search); ``table``: a version
-    1 sync table; ``stream``: a version 3 record's adapter output (``data`` decoded);
+    1 sync table; ``stream``: a version 5 record's xumer output (``data`` decoded);
     ``sensed``: a sync sensor pass's records (:meth:`nybulah.tss.Sensed.attach`).
     """
 
@@ -150,10 +149,17 @@ class Capture:  # pylint: disable=too-many-instance-attributes
     ARRAYS += ("stream", "sensed")
 
     def __post_init__(self):
+        stream = self.stream
+        self.stream = getattr(stream, "raw", stream)
         for name in self.ARRAYS:
             setattr(self, name, _u8(getattr(self, name)))
-        self._syncs = None
-        self.parsed = None if self.stream is None else fmt.Stream.parse(self.stream)
+        self._syncs = self.parsed = None
+        if stream is not None:
+            self.parsed = (
+                fmt.archived(self.stream, self.data)
+                if self.version in (3, 4)
+                else fmt.Stream.parse(stream)
+            )
         self.records = None if self.sensed is None else tss.Records.parse(self.sensed)
 
     @property
@@ -457,10 +463,10 @@ TSS_REVS, TSS_BUDGET = 1, 100  # drive/tss.s: whole revolutions; wait units
 
 
 def stream_size(revolutions):
-    """Adapter output bound for a stream: every byte escaped, writes SR_PERIOD apart,
+    """Drive payload bound for a stream: writes SR_PERIOD apart,
     the slowest motor, the revolutions plus the partial ones at either end."""
     per_rev = 60 / RPM_MIN * STREAM_HZ / SR_PERIOD
-    return 64 * math.ceil(2 * per_rev * (revolutions + 2) / 64)
+    return math.ceil(per_rev * (revolutions + 2))
 
 
 class Nibbler:  # pylint: disable=too-many-instance-attributes
@@ -495,7 +501,7 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         self.allow_bump = allow_bump
         streaming = self._can_stream() if stream is None else bool(stream)
         if streaming and not self._can_stream():
-            raise ValueError("streaming needs a 1571, s4 and xum1541 firmware v12")
+            raise ValueError("streaming needs a 1571, s4 and xumer")
         self._streaming, self._overlay = streaming, None
         self.halftrack = None
         self.motor = self._sensing = False
@@ -516,12 +522,7 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         return f"track_{self.model}"
 
     def _can_stream(self):
-        supports = getattr(getattr(self.mon, "cbm", None), "supports", None)
-        return (
-            self.model == "1571"
-            and getattr(self.mon, "protocol", None) == "s4"
-            and bool(supports and supports("stream"))
-        )
+        return self.model == "1571" and getattr(self.mon, "streaming", False)
 
     def _load(self, overlay):
         """Put the track, seek (prep) or stream code at CODE_BASE.
@@ -559,7 +560,7 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         if self.model == "1571":
             pa = mon.read(VIA1PA, 1)
             slow = bytes([pa[0] & ~PA_2MHZ & 0xFF])
-            if hasattr(getattr(mon, "link", None), "set_fast"):
+            if hasattr(mon, "fast") or hasattr(getattr(mon, "link", None), "set_fast"):
                 mon.set_fast(False)
                 pa = slow
             else:
@@ -836,13 +837,13 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
 
     def stream(self, halftrack, revolutions=STREAM_REVS, side=0, density=None):
         """Stream the track from now until ``revolutions`` whole index-to-index
-        revolutions have passed (drive/stream.s, 1571 at 2 MHz, firmware v12).
+        revolutions have passed (drive/stream.s, 1571 at 2 MHz, xumer).
 
-        Returns a version 3 :class:`Capture`; ``stream_status`` reports how the
+        Returns a version 5 :class:`Capture`; ``stream_status`` reports how the
         adapter (overrun, framing, timeout) and the drive ended it.
         """
         if not self.streaming:
-            raise TrackError("streaming needs a 1571, s4 and xum1541 firmware v12")
+            raise TrackError("streaming needs a 1571, s4 and xumer")
         density = self.seek(halftrack, density, side)
         return self._stream(density, side, revolutions)
 
@@ -855,17 +856,13 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         mon = self.mon
         mon.set_fast(True)
         try:
-            mon.transact(b"J" + struct.pack("<H", CODE_BASE))
-            with mon.guard("the stream"):
-                raw = mon.cbm.srq2_stream(size)
-                reply = mon.link.response(3)
-            mon.touch()
+            duration = (revolutions + 1) * ticks * T1_PERIOD / STREAM_HZ
+            result, reply = mon.capture(CODE_BASE, size, duration)
         finally:
             if mon.holding is self:
                 mon.set_fast(False)
-        parsed = fmt.Stream.parse(raw)
         return Capture(
-            parsed.data,
+            result.data,
             b"",
             reply,
             self.model,
@@ -875,7 +872,7 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
             "now",
             0,
             version=STREAM_VERSION,
-            stream=raw,
+            stream=result,
         )
 
     def sense_syncs(  # pylint: disable=too-many-arguments

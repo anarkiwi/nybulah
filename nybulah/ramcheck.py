@@ -1,7 +1,7 @@
 """RAM capture check: repeated captures of single tracks against a stream; never bumps.
 
 Homes a 1571 (within --max-steps) or locates a 1541, then per halftrack streams
-(s4, firmware v12) and takes --repeats BITS/TB/TS captures; each is compared per
+(s4, xumer) and takes --repeats BITS/TB/TS captures; each is compared per
 sector with the stream and --reference captures: differing bytes, extra syncs.
 """
 
@@ -14,7 +14,7 @@ from vagrant_moses.images.capture import segments
 from vagrant_moses.images.sector import SectorError, decode_track
 
 from . import homeprobe
-from .monitor import Monitor, protocols
+from .monitor import open_session as Monitor, protocols
 from .nibbler import MAX_HALFTRACK, SETTLE_MS, Capture, Nibbler
 from .ramprobe import identify_model
 
@@ -22,7 +22,8 @@ from .ramprobe import identify_model
 def drive_options(ap):
     """Options of a tool that locates a drive's head and saves its captures."""
     ap.add_argument("--dev", type=int, default=8)
-    ap.add_argument("--transport", choices=protocols() or ("s1",), default="s4")
+    ap.set_defaults(sim_protocol="s4")
+    ap.add_argument("--transport", choices=protocols(), default=None)
     ap.add_argument("--settle-ms", type=int, default=SETTLE_MS)
     ap.add_argument("--save", type=pathlib.Path, help="directory for every capture")
     ap.add_argument(

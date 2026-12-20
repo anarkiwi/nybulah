@@ -563,12 +563,13 @@ class Jobs:
     """cbm stub whose DOS finishes a job after polls polls."""
 
     def __init__(self, polls):
+        self.dos = self
         self.mem, self.polls = {}, polls
 
-    def upload(self, _dev, addr, data):
+    def write_memory(self, _dev, addr, data, **_options):
         self.mem[addr] = data[0]
 
-    def download(self, _dev, addr, _n):
+    def read_memory(self, _dev, addr, _n):
         self.polls -= 1
         return bytes([1 if self.polls <= 0 else self.mem[addr]])
 

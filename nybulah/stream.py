@@ -1,29 +1,18 @@
-"""Streaming capture (drive/stream.s through xum1541 firmware v12): framing and syncs.
-
-The adapter sends a drive byte as itself, data $00 as ESC $00, metadata m as ESC m,
-and ends with ESC and an ``A_*`` code; cycle counts are drive cycles at 2 MHz.
-"""
+"""Drive metadata and sync timing for xumer SRQ captures."""
 
 import dataclasses
 
 import numpy as np
-from numba import njit
+from xumer import stream as framing
 from vagrant_moses.images.capture import trailing_ones
 from vagrant_moses.images.gcr import SYNC_MIN_BITS as SYNC_ONES, to_bits
 
-ESC = 0x00
 KIND = 0x03
 SSTART, SCONT, SEND, CONTROL = 1, 2, 3, 0
 M_START, M_INDEX = 0x04, 0x08
 M_END, M_END_NOINDEX, M_END_ATN = 0x40, 0x44, 0x48
-A_DONE, A_OVERRUN, A_FRAMING, A_TIMEOUT, A_TRUNCATED = 0x80, 0x84, 0x88, 0x8C, 0x90
-ADAPTER = {
-    A_DONE: "done",
-    A_OVERRUN: "overrun",
-    A_FRAMING: "framing",
-    A_TIMEOUT: "timeout",
-    A_TRUNCATED: "truncated",
-}
+A_DONE, A_OVERRUN, A_FRAMING = "done", "overrun", "framing"
+A_TIMEOUT, A_TRUNCATED = "timeout", "truncated"
 DRIVE_END = {M_END: "done", M_END_NOINDEX: "noindex", M_END_ATN: "atn"}
 
 START_T2, END_T2 = (12, 12), (7, 8)  # SYNC read that saw the change -> T2 read
@@ -34,36 +23,6 @@ NW_WRITE = (12, 21)  # byte ready -> its write from nw
 QUANT = 3  # T2 bits dropped by the timestamps
 INDEX_SLACK = 4  # bytes an INDEX may wait for a metadata slot after its edge
 CPU_HZ = 2_000_000
-
-
-@njit(cache=True)
-def _parse(raw, data, pos, val):
-    """Split adapter output into data bytes and (position, value) metadata."""
-    d = e = 0
-    i = 0
-    code = -1
-    while i < len(raw):
-        b = raw[i]
-        if b != ESC:
-            data[d] = b
-            d += 1
-            i += 1
-            continue
-        if i + 1 == len(raw):
-            break
-        m = raw[i + 1]
-        i += 2
-        if m == ESC:
-            data[d] = 0
-            d += 1
-        elif m & 0x83 == 0x80:
-            code = m
-            break
-        else:
-            pos[e] = d
-            val[e] = m
-            e += 1
-    return d, e, code
 
 
 @dataclasses.dataclass
@@ -78,12 +37,10 @@ class Stream:
     @classmethod
     def parse(cls, raw):
         """Parse adapter output (bytes or uint8 array)."""
-        raw = np.frombuffer(bytes(raw), np.uint8)
-        data = np.zeros(len(raw), np.uint8)
-        pos = np.zeros(len(raw) // 2 + 1, np.int64)
-        val = np.zeros(len(raw) // 2 + 1, np.uint8)
-        d, e, code = _parse(raw, data, pos, val)
-        return cls(data[:d], pos[:e], val[:e], ADAPTER.get(code, "cut"))
+        result = raw if isinstance(raw, framing.StreamResult) else framing.parse(raw)
+        return cls(
+            result.data, result.meta_positions, result.meta_values, result.status
+        )
 
     @property
     def drive_end(self):
@@ -157,3 +114,24 @@ def sync_bounds(pos, val, lag=None):
     out += [(start, acc, acc, -1) for start, acc, _ in open_]
     rows = np.array(sorted(out), float).reshape(-1, 4)
     return rows[:, 0].astype(np.int64), rows[:, 1], rows[:, 2], rows[:, 3]
+
+
+def archived(raw, data):
+    """Recover metadata positions from v3/v4 archives with separately saved data.
+
+    Each run of zeros contains paired data zeros and an optional metadata prefix.
+    """
+    ends = {
+        0x80: "done",
+        0x84: "overrun",
+        0x88: "framing",
+        0x8C: "timeout",
+        0x90: "truncated",
+    }
+    if len(raw) < 2 or raw[-2] or raw[-1] not in ends:
+        raise ValueError("missing archived stream trailer")
+    at = np.flatnonzero(raw[:-2])
+    zeros = np.diff(at, prepend=-1) - 1
+    meta = zeros % 2 == 1
+    pos = np.cumsum(zeros // 2 + ~meta)
+    return Stream(data, pos[meta], raw[at[meta]], ends[raw[-1]])

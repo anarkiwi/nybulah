@@ -14,6 +14,12 @@ class BusError(IOError):
     """The IEC bus is not in the state the protocol requires."""
 
 
+class DriveLost(BusError):
+    """The drive left the monitor (stuck in a routine, or idled out) while a session
+    held DOS's zero page; DOS cannot answer its device number then (its listen and
+    talk addresses are overwritten), so only a bus reset brings it back."""
+
+
 class HandshakeTimeout(BusError):
     """A bus line did not reach the expected state in time."""
 

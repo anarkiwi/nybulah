@@ -58,9 +58,12 @@ def main():
 
         report = run(sim_drive(), args.waits, args.streams)
     else:
-        from nybulah.opencbm import OpenCBM  # pylint: disable=import-outside-toplevel
+        from xumer.adapter import Adapter  # pylint: disable=import-outside-toplevel
 
-        with OpenCBM() as cbm, r1581.session(cbm, args.dev, args.transport) as drive:
+        with (
+            Adapter.open(raw=True) as cbm,
+            r1581.session(cbm, args.dev, args.transport) as drive,
+        ):
             report = run(drive, args.waits, args.streams)
     print(f"lost stamps: {report['lost_stamps']}")
     if args.save:

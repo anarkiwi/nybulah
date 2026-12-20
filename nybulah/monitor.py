@@ -1,15 +1,17 @@
 """Host side of the drive-resident command loop (drive/monitor.s)."""
 
 import contextlib
-import os
-import pathlib
 import re
 import struct
 import time
 import warnings
-from importlib import resources
+
+from xumer.adapter import Adapter
+from xumer.constants import Caps
+from xumer import stream as framing
 
 from .bus import DriveUnresponsive, answers, recover
+from .drivecode import drivecode, program_names
 from .fastx import PA_2MHZ, SrqLink, XBLink, XLink
 from .link import (
     BASE,
@@ -17,6 +19,7 @@ from .link import (
     WATCHDOG_IDLE_S,
     WATCHDOG_S,
     BusError,
+    DriveLost,
     HandshakeTimeout,
     S1Link,
     S2Link,
@@ -50,33 +53,7 @@ class BusNotIdle(BusError):
     """Another device holds a line the monitor needs."""
 
 
-class DriveLost(BusError):
-    """The drive left the monitor (stuck in a routine, or idled out) while a session
-    held DOS's zero page; DOS cannot answer its device number then (its listen and
-    talk addresses are overwritten), so only a bus reset brings it back."""
-
-
 RECOVERABLE = (BusError, OpenCBMError)
-
-
-def _drivecode_dirs():
-    """The package's drivecode, then $NYBULAH_DRIVECODE (bins built in an image)."""
-    yield resources.files("nybulah.drivecode")
-    if os.environ.get("NYBULAH_DRIVECODE"):
-        yield pathlib.Path(os.environ["NYBULAH_DRIVECODE"])
-
-
-def drivecode(name):
-    """Return an assembled drive program."""
-    for d in _drivecode_dirs():
-        f = d.joinpath(f"{name}.bin")
-        if f.is_file():
-            return f.read_bytes()
-    raise FileNotFoundError(f"{name}.bin: build drive/ or set NYBULAH_DRIVECODE")
-
-
-def _drivecode_names():
-    return {f.name for d in _drivecode_dirs() if d.is_dir() for f in d.iterdir()}
 
 
 def protocols():
@@ -85,7 +62,7 @@ def protocols():
         sorted(
             {
                 m[1]
-                for n in _drivecode_names()
+                for n in program_names()
                 if (m := re.match(r"monitor_(s\d+)\.bin$", n))
             }
         )
@@ -94,6 +71,8 @@ def protocols():
 
 def supported(cbm, protocol):
     """Whether a monitor binary exists for protocol and cbm can speak it."""
+    if isinstance(cbm, Adapter):
+        return bool(cbm.caps & {"s3": Caps.xb, "s4": Caps.srq}.get(protocol, Caps(0)))
     if protocol not in protocols():
         return False
     probe = getattr(cbm, "supports", None)
@@ -120,7 +99,7 @@ def link_class(cbm, protocol, model=None):
     """The link for protocol: s3 uses burst X when adapter and drive code allow; a
     1581 has burst X only (its per-byte X monitor does not fit beside its CIA code)."""
     suffix = code_suffix(model)
-    if protocol == "s3" and f"{XBLink.code_name}{suffix}.bin" in _drivecode_names():
+    if protocol == "s3" and f"{XBLink.code_name}{suffix}.bin" in program_names():
         probe = getattr(cbm, "supports", None)
         if probe("xb") if probe else hasattr(cbm, "xb_read"):
             return XBLink
@@ -131,6 +110,8 @@ def link_class(cbm, protocol, model=None):
 
 def resolve(cbm, protocol):
     """protocol, or s3 when s4 is asked of an adapter without it (pre-v11 firmware)."""
+    if isinstance(cbm, Adapter):
+        return protocol
     if protocol == "s4" and not supported(cbm, "s4") and supported(cbm, "s3"):
         warnings.warn("adapter lacks SRQ fast serial (firmware v11); using s3")
         return "s3"
@@ -362,3 +343,34 @@ class Monitor:  # pylint: disable=too-many-instance-attributes
     def jsr(self, addr):
         """Call a drive subroutine; return its (A, X, Y)."""
         return tuple(self.transact(b"J" + struct.pack("<H", addr), 3))
+
+    @property
+    def rejects(self):
+        return getattr(self.link, "rejects", 0)
+
+    @property
+    def streaming(self):
+        supports = getattr(self.cbm, "supports", None)
+        return self.protocol == "s4" and bool(supports and supports("stream"))
+
+    def capture(self, entry, capacity, duration):
+        del duration
+        self.transact(b"J" + struct.pack("<H", entry))
+        with self.guard("the stream"):
+            raw = self.cbm.srq2_stream(framing.in_len_for(capacity))
+            reply = self.link.response(3)
+        self.touch()
+        return framing.parse(raw), reply
+
+
+def open_session(cbm, dev, protocol):
+    """Select the exported monitor for an adapter, or an injected simulator."""
+    if isinstance(cbm, Adapter):
+        from .xhost import Monitor as HostMonitor
+
+        model = identify_model(cbm, dev)
+        mon = HostMonitor(cbm, dev, model)
+        if protocol != mon.protocol or not supported(cbm, protocol):
+            raise ValueError(f"device {dev}: {model} needs {mon.protocol}")
+        return mon
+    return Monitor(cbm, dev, protocol)

@@ -3,7 +3,7 @@ import json
 import pytest
 from simtool import sim_tool
 
-from nybulah import bench, cli, opencbm
+from nybulah import bench, cli, tool
 from nybulah.sim import make
 from nybulah.simhost import SimCBM
 
@@ -41,7 +41,7 @@ def test_hwcheck_dispatch(tmp_path):
 
 def test_module_entry_opens_default_adapter(monkeypatch):
     cbm = tracked(make(unit=10))
-    monkeypatch.setattr(opencbm, "OpenCBM", lambda: cbm)
+    monkeypatch.setattr(tool.Adapter, "open", lambda raw: cbm if raw else None)
     out = bench.main(["--dev", "10", "--size", "32", "--reps", "1"])
     assert out["errors"] == 0 and cbm.closed
 

@@ -80,9 +80,8 @@ RUN ./configure --prefix=/opt/vice --enable-headlessui --disable-html-docs \
 FROM scratch AS vice
 COPY --from=vice-build /opt/vice/ /opt/vice/
 
-# Python dependencies are resolved on plain Ubuntu so an OpenCBM change keeps them cached.
 FROM ubuntu:26.04 AS pydeps
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv \
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /venv
 ENV PATH=/venv/bin:$PATH
@@ -92,8 +91,8 @@ RUN pip install --no-cache-dir $(python3 -c 'import tomllib;p=tomllib.load(open(
 FROM pydeps AS pydev
 RUN pip install --no-cache-dir $(python3 -c 'import tomllib;print(" ".join(tomllib.load(open("/tmp/pyproject.toml","rb"))["project"]["optional-dependencies"]["dev"]))')
 
-FROM opencbm-${OPENCBM_SOURCE} AS base
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 \
+FROM ubuntu:26.04 AS base
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libusb-1.0-0 python3 \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH=/venv/bin:$PATH \
     OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \

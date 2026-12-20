@@ -11,13 +11,14 @@ import sys
 
 import numpy as np
 from tqdm import tqdm
+from xumer.adapter import Adapter
 
 from . import tool
 
 BASE_RAM = 0x0800
 
 
-# 1581 (service manual memory map): 8 KB RAM, nothing from $2000 to the CIA
+# 1581 (service manual memory map): RAM ends at $1FFF, nothing from $2000 to the CIA
 # ($4000-$5FFF) and the WD177x ($6000-$7FFF); its free RAM is the DOS track cache.
 RAM_1581 = 0x2000
 CACHE_1581 = (0x0C00, 0x2000)
@@ -36,8 +37,9 @@ def io_mask(model):
 
 
 def identify_model(cbm, dev):
-    """1541, 1571 or 1581 from cbm_identify (type codes 0 = 1541, 1/2 = 1570/1571,
-    3 = 1581; OpenCBM cbm_device_type_e)."""
+    """Identify by DOS banner or ROM, caching the model for this session."""
+    if isinstance(cbm, Adapter):
+        return tool.adapter_model(cbm, dev)
     code, desc = cbm.identify(dev)
     if code == 3 or "1581" in desc:
         return "1581"
@@ -71,7 +73,7 @@ def _exchange(cbm, dev, probes, bases):
 
         def read(addr):
             progress.update()
-            return cbm.download(dev, addr, 2)
+            return cbm.dos.read_memory(dev, addr, 2, allow_io=True)
 
         orig = [read(a) for a in addrs]
         markers = [
@@ -79,12 +81,12 @@ def _exchange(cbm, dev, probes, bases):
             for i, o in enumerate(orig[: len(probes)])
         ]
         for p, m in zip(probes, markers):
-            cbm.upload(dev, p, m)
+            cbm.dos.write_memory(dev, p, m, allow_io=True)
             progress.update()
         back = [read(a) for a in addrs]
         for a, o, v in zip(addrs, orig, back):
             if v != o:
-                cbm.upload(dev, a, o)
+                cbm.dos.write_memory(dev, a, o, allow_io=True)
     return markers, back
 
 
@@ -139,12 +141,20 @@ def expansion_base(result, size):
     return next((lo for lo, hi in result["ram"] if hi - lo >= size), None)
 
 
+def read_ram(cbm, dev, addr, size):
+    """Permit M-R in a 1571 expansion only inside its decoded range."""
+    expansion = (
+        0x6000 <= addr and addr + size <= 0x8000 and identify_model(cbm, dev) == "1571"
+    )
+    return cbm.dos.read_memory(dev, addr, size, allow_io=expansion)
+
+
 def verify(cbm, dev, addr, data, stride=0x400, sample=16):
     """M-R a sample from each stride of data at addr; list mismatching addresses."""
     bad = []
     for off in tqdm(range(0, len(data), stride), desc=f"verify #{dev}"):
         want = bytes(data[off : off + sample])
-        if cbm.download(dev, addr + off, len(want)) != want:
+        if read_ram(cbm, dev, addr + off, len(want)) != want:
             bad.append(addr + off)
     return {"checked": -(-len(data) // stride), "mismatched": bad}
 

@@ -7,6 +7,7 @@ emulated C128 as the stream adapter, on a :class:`vice_driver.vice.Vice`.
 import struct
 
 import numpy as np
+from xumer import stream as framing
 from vice_driver.binmon import MEMSPACE_MAIN, BinmonError
 from vice_driver.history import HISTORY_MAX
 from vice_driver.vice import DRIVE_HZ, memspace
@@ -138,15 +139,8 @@ class DriveMonitor:
 
 
 def adapter_raw(data, lines, clk_bit=0x40):
-    """xum1541 v12 adapter output (:mod:`nybulah.stream` framing) of received bytes
-    and the CIA2 port A read before each (CLK asserted reads 0: metadata)."""
-    data = np.asarray(data, np.uint8)
-    esc = ((np.asarray(lines, np.uint8) & clk_bit) == 0) | (data == 0)
-    at = np.arange(len(data)) + np.cumsum(esc)
-    out = np.zeros(len(data) + int(esc.sum()) + 2, np.uint8)
-    out[at] = data
-    out[-1] = 0x80
-    return out.tobytes()
+    """Encode CIA2 samples with CLK asserted for metadata."""
+    return framing.encode(data, (np.asarray(lines, np.uint8) & clk_bit) == 0, "done")
 
 
 class C128Receiver:

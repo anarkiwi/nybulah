@@ -1,4 +1,4 @@
-"""1581 streams (drive/mfmstream.s through xum1541 firmware v12): records and stamps.
+"""1581 streams (drive/mfmstream.s through xumer): records and stamps.
 
 Framing is the 1571's (:mod:`nybulah.stream`); a metadata code has its low two bits clear
 and the bytes with low bits 01 after it carry its payload, six bits each, MSB first.
@@ -153,7 +153,15 @@ class MfmStream:  # pylint: disable=too-many-instance-attributes
         }
         reply = None if reply is None else tuple(int(v) for v in reply)
         return cls(
-            commands, index, s.adapter, end, keep, reply, codes, len(raw), len(s.data)
+            commands,
+            index,
+            s.adapter,
+            end,
+            keep,
+            reply,
+            codes,
+            len(getattr(raw, "raw", raw)),
+            len(s.data),
         )
 
 

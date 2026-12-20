@@ -11,9 +11,9 @@ import json
 from tqdm import tqdm
 
 from nybulah import simsrq
-from nybulah.fastx import ChecksumError
-from nybulah.monitor import Monitor
-from nybulah.opencbm import OpenCBMError
+from nybulah.simmodel import adapter_for
+from nybulah.xhost import Monitor
+from xumer.errors import XumerError
 
 BASE = 0x6000
 
@@ -21,18 +21,17 @@ BASE = 0x6000
 def per_byte(fast, small=512, large=2048):
     """Drive cycles per byte read, or None if the block check fails."""
     cbm = simsrq.make(1.0, rise=1.0, dev=9)
-    mon = Monitor(cbm, 9, "s4")
     try:
-        mon.start()
-        if fast:
-            mon.set_fast(True)
-        cbm.drive.write(BASE, bytes(range(256)) * (large // 256))
-        cycles = []
-        for n in (small, large):
-            start = cbm.drive.cycles
-            mon.read(BASE, n)
-            cycles.append(cbm.drive.cycles - start)
-    except (ChecksumError, OpenCBMError):
+        with adapter_for(cbm) as adapter, Monitor(adapter, 9, "1571") as mon:
+            if fast:
+                mon.set_fast(True)
+            cbm.drive.write(BASE, bytes(range(256)) * (large // 256))
+            cycles = []
+            for n in (small, large):
+                start = cbm.drive.cycles
+                mon.read(BASE, n)
+                cycles.append(cbm.drive.cycles - start)
+    except XumerError:
         return None
     return (cycles[1] - cycles[0]) / (large - small)
 

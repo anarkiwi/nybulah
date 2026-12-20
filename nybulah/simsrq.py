@@ -11,6 +11,7 @@ from functools import cached_property
 
 from vagrant_moses import hostprog as hp
 from xumer import stream as framing
+from xumer.spec import SPEC
 
 from . import adapterprog as prog
 from . import stream as fmt
@@ -30,17 +31,15 @@ SRQ_ENCODE = 3  # adapter clocks to build a bit's port value
 FIRMWARE = 11
 STREAM_FIRMWARE = 12
 SR_PERIOD = SRQ_SEND  # drive/stream.s: cycles between SDR writes
-USB_BANK = 32
+USB_BANK = SPEC["usb"]["bank_bytes"]
 # A 32-byte full-speed bulk IN transaction: token, data (SYNC PID data CRC16 EOP)
 # and handshake packets plus two turnarounds.
 USB_PACKET_US = (35 + (8 + 8 + 8 * USB_BANK + 16 + 3) + 19 + 15) / 12
-STREAM_TIMEOUT_US = 20_000.0  # no SRQ fall: drive gone (metadata every <256 cycles)
-SRQ_BITS = tuple((7 - k, None) for k in range(8))  # (DATA, CLK) byte bit of bit k
-# ATN hold (x.c stream_stop): the drive's longest wait between ATN checks, 256
-# bytes of 8 cells at zone 0 and 285 rpm, then until SRQ stays released this long.
-STREAM_ATN_MIN_US = 256 * 8 * 4.0 * 300 / 285
-STREAM_QUIET_US = 1_000.0
-STREAM_ATN_US = 50_000.0  # longest ATN hold
+STREAM_TIMEOUT_US = SPEC["budgets"]["stream_gap_us"]
+SRQ_BITS = tuple((7 - k, None) for k in range(8))
+STREAM_ATN_MIN_US = SPEC["budgets"]["atn_hold_min_us"]
+STREAM_QUIET_US = SPEC["budgets"]["atn_quiet_us"]
+STREAM_ATN_US = SPEC["budgets"]["atn_hold_max_us"]
 
 
 @dataclasses.dataclass(frozen=True)
