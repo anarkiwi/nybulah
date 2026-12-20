@@ -85,9 +85,9 @@ menu.
 |---|---|
 | capture vs reference | 34 tracks exact, track 9 two syncs missed (`loose` 0) |
 | write | all 35 tracks verified on the first attempt, none trimmed |
-| copy vs capture | 35 tracks hold the capture whole, plus 104 to 200 bits of filler |
+| copy vs capture | 35 tracks hold the capture whole, plus 112 to 200 bits of filler |
 | boot, reference | main menu |
-| boot, copy, twice from cold | see `test_vorpal_copy_boots` |
+| boot, copy, twice from cold | main menu both times, screens identical to the reference's |
 
 To repeat:
 
