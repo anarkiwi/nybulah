@@ -41,11 +41,11 @@ def long_image(path):
 
 
 def sync_track(ones):
-    """Alternating bits around one run of ``ones`` ones, padded to whole bytes."""
-    bits = np.concatenate(
-        (np.tile([0, 1], 400), np.ones(ones), [0], np.tile([1, 0, 0, 1], 300))
-    )
-    bits = np.concatenate((bits, np.tile([0, 1], 4)[: -len(bits) % 8])).astype(np.uint8)
+    """Alternating bits after one run of ``ones`` ones; two bits of the alternation
+    stand in for each one a shorter run lacks, so the track stays 2016 bits."""
+    post = np.tile([1, 0, 0, 1], 300)[:1197]
+    pre = np.tile([0, 1], 400 + (10 - ones) // 2)
+    bits = np.concatenate((pre, np.ones(ones), [0], post)).astype(np.uint8)
     return G64Track(to_bytes(bits), 3)
 
 
@@ -123,7 +123,7 @@ def test_vorpal_copy_boots(workdir):
     sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "tools"))
     boot = importlib.import_module("vice_boot").boot
 
-    ref = workdir / "ref.g64"
+    ref = workdir / "copy" / "ref.g64"
     ref.write_bytes(write_g64(to_g64(load(os.environ[FIXTURE_ENV]))))
     screens = []
     for path in (ref, workdir / "copy" / "copy.g64", workdir / "copy" / "copy.g64"):

@@ -27,13 +27,13 @@ WRITE_TOLERANCE = 0.001
 SHORT_RUN = 7
 
 
-def sim_nibbler(disk_media):
-    """``(drive, open Nibbler)`` on a simulated 1541 holding ``disk_media``, delays
-    shortened for simulation."""
-    drive = make("1541", disk_media)
+def sim_nibbler(disk_media=None, model="1541", **kw):
+    """``(drive, open Nibbler)`` on a simulated drive holding ``disk_media``, delays
+    shortened for simulation; ``kw`` for ``sim.make``."""
+    drive = make(model, disk_media, **kw)
     nib = Nibbler(
         SimMonitor(drive),
-        "1541",
+        model,
         stepms=1,
         settle_ms=1,
         spinup_s=0,

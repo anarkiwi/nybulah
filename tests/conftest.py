@@ -8,9 +8,7 @@ import pytest
 from vagrant_moses.images import D64, d64_to_g64
 from vagrant_moses.roms import RomFetchError, drive_rom
 
-from nybulah.nibbler import Nibbler
-from nybulah.sim import make
-from nybulah.simhost import SimMonitor
+from nybulah.emucopy import sim_nibbler
 
 WORKDIR_ENV = "NYBULAH_VICE_WORKDIR"
 
@@ -23,16 +21,7 @@ def random_d64(seed=1, tracks=35):
 
 def rig(model="1541", media=None, **kw):
     """(drive, nibbler) over a SimMonitor, delays shortened for simulation."""
-    drive = make(model, media, **kw)
-    nib = Nibbler(
-        SimMonitor(drive),
-        model,
-        stepms=1,
-        settle_ms=1,
-        spinup_s=0,
-        sleep=lambda s: None,
-    )
-    return drive, nib.open()
+    return sim_nibbler(media, model, **kw)
 
 
 @pytest.fixture(name="image", scope="session")
