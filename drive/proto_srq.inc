@@ -175,6 +175,31 @@ spin:   lda #CRA_START
         rts
 
 .ifndef M1581
+; Drive code that returns under ATN (a stream's END_ATN, the adapter's stop)
+; through jatn is answered once ATN and then DATA are released, with DATA
+; released under ATN: ATNA keeps the acknowledge gate off; X and Y kept. DOS
+; drives the ATN woke wait for DATA released with no ATN check (1541 $FF20,
+; 1581 $AE58), and one still waiting when ATN is released holds DATA through
+; its own gate until reset; the others hold it until their next ATN check. A
+; 1581's gate is off with ATNA clear: mfmstream's finish waits instead.
+atnrel:
+arlp:   lda #ACK_HELD
+        bit IEC
+        bmi :+                          ; ATN held
+        lda IEC
+        lsr                             ; C: DATA held
+        lda #$00
+        bcc arout
+:       sta IEC
+        bit IFR
+        bvc arlp
+        jsr wdtick
+        bne arlp
+arout:  sta IEC
+        rts
+.endif
+
+.ifndef M1581
 ; Undo open (and any 2 MHz switch) on every exit.
 ciarest:
         lda #$00

@@ -26,6 +26,7 @@ from nybulah.analysis.mfm import (
 from nybulah.link import BASE, WATCHDOG_IDLE_S
 from nybulah.monitor import Monitor, drivecode
 from nybulah.r1581 import ST_BUSY, ST_T0
+from nybulah.sim import dos_peer
 from nybulah.simdisk import mfm_media, place_head
 
 DEV = 9
@@ -103,13 +104,17 @@ def timed_1581(media, **kw):
     return simsrq.make(model="1581", dev=DEV, firmware=12, disk=media, **kw)
 
 
-def stream_rig(media, cylinder=37, **kw):
-    """(adapter, sim drive, opened Mfm1581) on the timed 1581 with the v12 adapter."""
+def stream_rig(media, cylinder=37, dos=None, **kw):
+    """(adapter, sim drive, opened Mfm1581) on the timed 1581 with the v12 adapter;
+    ``dos``: (model, ROM) of a DOS drive booted beside it at device 10."""
     wd = {k: kw.pop(k) for k in ("tr00", "force_busy") if k in kw}
     if wd:
         kw["wd"] = wd
     cbm = timed_1581(media, **kw)
     place_head(cbm.drive, cylinder)
+    if dos is not None:
+        dos_peer(cbm.bus, dos[0], 10, dos[1])
+        cbm.now = cbm.drive.now_us
     mon = Monitor(cbm, DEV, "s4", clock=lambda: cbm.now * 1e-6)
     mon.start()
     drive = r1581.Mfm1581(mon, sleep=lambda s: None, spinup_s=0).open()
@@ -542,8 +547,15 @@ def test_s4_session_leaves_idle_drives_clean(media):
     no_stops(sim)
 
 
-def test_throttled_host_overruns_and_the_drive_stops(media, monkeypatch):
-    cbm, sim, drive = stream_rig(media, cylinder=8)
+@pytest.mark.parametrize("peer", [None, "1541", "1571"])
+def test_throttled_host_overruns_and_the_drive_stops(media, monkeypatch, peer, request):
+    """With a 1541 or 1571 in DOS on the bus the stop's ATN wakes it, and it waits for
+    DATA released with no ATN check: the stream ends with DATA released under ATN and
+    returns once ATN and DATA are released, so no peer is left holding DATA."""
+    dos = None
+    if peer is not None:
+        dos = peer, request.getfixturevalue("dos_roms")[peer]
+    cbm, sim, drive = stream_rig(media, cylinder=8, dos=dos)
     drive.motor(True)
     drive.home(8)
     slow = cbm.srq2_stream

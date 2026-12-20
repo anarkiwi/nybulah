@@ -21,8 +21,9 @@ from nybulah.link import BASE
 from nybulah.monitor import Monitor, drivecode
 from nybulah.nibbler import CODE_BASE, CODE_SIZE, SENSE_STREAM, STREAM_TICKS, STREAM_ZP
 from nybulah.nibbler import Capture, Nibbler, TrackError, index_sense
+from nybulah.opencbm import IEC_DATA
 from nybulah.sim import CIA_1581 as CIA
-from nybulah.sim import PA_2MHZ, VIA1
+from nybulah.sim import PA_2MHZ, VIA1, dos_peer
 from nybulah.simdisk import g64_media, log_bytes, media, sync_track
 from nybulah.simsrq import SR_PERIOD, UsbIn
 from nybulah.simx import XError
@@ -197,6 +198,36 @@ def test_overrun_is_reported_and_the_drive_stops(g64):
     assert cbm.count["atn_stops"] == 1
     cbm.srq2_stream = stream
     assert nib.stream(36).stream_status == {"adapter": "done", "drive": "done"}
+
+
+@pytest.mark.parametrize("peer", ["1541", "1571", "1581"])
+def test_atn_stop_leaves_dos_peers_idle(g64, dos_roms, peer):
+    """The ATN that stops an overrun stream wakes every DOS drive on the bus, and
+    each waits for DATA released with no ATN check (1541 $FF20, 1581 $AE58): the
+    1571 answers once ATN is released, DATA released meanwhile, so no 1541 or 1571
+    is left holding DATA through its own ATN acknowledge and the session goes on."""
+    cbm = simsrq.make(
+        1.0, rise=1.0, dev=9, firmware=12, disk=g64_media(g64), halftrack=36
+    )
+    dos_peer(cbm.bus, peer, 10, dos_roms[peer])
+    cbm.now = cbm.drive.now_us
+    mon = Monitor(cbm, 9, "s4", clock=lambda: cbm.now * 1e-6)
+    mon.start()
+    nib = Nibbler(mon, "1571", stepms=1, settle_ms=1, spinup_s=0, sleep=lambda s: None)
+    nib.open()
+    nib.seek(36)
+    stops = cbm.count["atn_stops"]
+    stream = cbm.srq2_stream
+    cbm.srq2_stream = lambda size: stream(size, packet_us=2000.0)
+    cap = nib.stream(36)
+    assert cap.stream_status["adapter"] == "overrun" and cap.result[0] == fmt.M_END_ATN
+    assert cbm.count["atn_stops"] == stops + 1
+    cbm.srq2_stream = stream
+    assert nib.stream(36).stream_status == {"adapter": "done", "drive": "done"}
+    nib.close()
+    mon.stop()
+    cbm.settle()
+    assert not cbm.bus.lines() & IEC_DATA
 
 
 @pytest.mark.parametrize("seed", range(3))

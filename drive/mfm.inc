@@ -30,6 +30,7 @@ WDDAT    = $6003
 PA_SIDE  = $01
 PA_MOTOR = $04
 PA_LED   = $40
+PB_DATA_IN = $01
 PB_DATA  = $02
 PB_CLK   = $08
 PB_FSDIR = $20

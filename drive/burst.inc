@@ -11,7 +11,10 @@
 ; The transport supplies sburst/rburst (one burst of bnext's patched length,
 ; leaving C set), their patched operands scp, rcp (count), sld (send base)
 ; and rst (receive base - 1), and the macros SEND_ENTER/SEND_LEAVE run around
-; every sent block.
+; every sent block. The 1571's SRQ transport also supplies atnrel, which
+; jatn runs for drive code that returns under ATN (jatn.inc).
+
+.include "jatn.inc"
 
 XB_BURST = 64
 s1      = tmp + 1
@@ -59,10 +62,19 @@ respond:
 
 cmd_jsr:
         jsr jump
-        sta regs
+jret:   sta regs
         stx regs + 1
         sty regs + 2
         jmp respond
+.if PROTO = 5
+.ifndef M1581
+jatn:   sta regs
+        jsr atnrel
+        lda regs
+        jmp jret
+        .assert jatn - jret = J_ATN, error, "J_ATN"
+.endif
+.endif
 jump:   jmp (ptr)
 
 cmd_quit:

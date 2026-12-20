@@ -22,22 +22,22 @@ BINS := $(PROTOS:%=$(OUT)/monitor_s%.bin) $(TRACK_MODELS:%=$(OUT)/track_%.bin) \
 
 all: $(BINS)
 
-$(OUT)/monitor_s%.bin: monitor.s drive.cfg $(wildcard proto_*.inc)
+$(OUT)/monitor_s%.bin: monitor.s drive.cfg $(wildcard proto_*.inc) jatn.inc
 	ca65 -t none -D PROTO=$* -o $(OUT)/monitor_s$*.o $<
 	ld65 -C drive.cfg -o $@ $(OUT)/monitor_s$*.o
 	rm -f $(OUT)/monitor_s$*.o
 
-$(OUT)/monitor_xb.bin: monitor.s drive.cfg $(wildcard proto_*.inc) burst.inc
+$(OUT)/monitor_xb.bin: monitor.s drive.cfg $(wildcard proto_*.inc) burst.inc jatn.inc
 	ca65 -t none -D PROTO=4 -o $(OUT)/monitor_xb.o $<
 	ld65 -C drive.cfg -o $@ $(OUT)/monitor_xb.o
 	rm -f $(OUT)/monitor_xb.o
 
-$(OUT)/monitor_s4.bin: monitor.s drive.cfg $(wildcard proto_*.inc) burst.inc
+$(OUT)/monitor_s4.bin: monitor.s drive.cfg $(wildcard proto_*.inc) burst.inc jatn.inc
 	ca65 -t none -D PROTO=5 -o $(OUT)/monitor_s4.o $<
 	ld65 -C drive.cfg -o $@ $(OUT)/monitor_s4.o
 	rm -f $(OUT)/monitor_s4.o
 
-$(OUT)/monitor_%_1581.bin: monitor.s drive.cfg $(wildcard proto_*.inc) burst.inc
+$(OUT)/monitor_%_1581.bin: monitor.s drive.cfg $(wildcard proto_*.inc) burst.inc jatn.inc
 	ca65 -t none -D PROTO=$(M1581_PROTO_$*) -D M1581=1 -o $(OUT)/monitor_$*_1581.o $<
 	ld65 -C drive.cfg -o $@ $(OUT)/monitor_$*_1581.o
 	rm -f $(OUT)/monitor_$*_1581.o
@@ -97,7 +97,7 @@ $(OUT)/seek_1571.bin: track.s track.cfg wdtest.inc
 	ld65 -C track.cfg -S '$$$(TRACK_BASE)' -D PASSPG='$$$(PASSPG_1571)' -o $@ $(OUT)/seek_1571.o
 	rm -f $(OUT)/seek_1571.o
 
-$(OUT)/stream_1571.bin: stream.s stream.cfg wdtest.inc
+$(OUT)/stream_1571.bin: stream.s stream.cfg wdtest.inc jatn.inc
 	ca65 -t none -o $(OUT)/stream_1571.o $<
 	ld65 -C stream.cfg -S '$$$(TRACK_BASE)' -o $@ $(OUT)/stream_1571.o
 	rm -f $(OUT)/stream_1571.o

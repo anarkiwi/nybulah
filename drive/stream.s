@@ -109,6 +109,7 @@ PCR_READ_SOE = $EE
 ZPBASE   = $60                  ; nibbler.STREAM_ZP
 
         .include "wdtest.inc"
+        .include "jatn.inc"
 
         .segment "ZPCODE": zeropage
 
@@ -445,7 +446,16 @@ due:    ldy pm
         rts
 
 
-abort:  lda #END_ATN
+abort:  pla                             ; the J returns to the monitor's
+        clc                             ; ATN release (jatn.inc)
+        adc #J_ATN
+        tax
+        pla
+        adc #0
+        pha
+        txa
+        pha
+        lda #END_ATN
         bne end
 lost:   lda #END_NOINDEX
         bne end
