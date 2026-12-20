@@ -42,8 +42,6 @@ from vagrant_moses.images.mfm import (
 from vagrant_moses.images.mfmcap import ST_CRC
 from vagrant_moses.images.sector import SectorError
 
-from ..spans import runs
-
 ST_BUSY, ST_DRQ, ST_LOST, ST_RNF, ST_DELETED = 1, 2, 4, 16, 32
 
 
@@ -304,90 +302,3 @@ def plan_track(specs, lead=LEAD, n=TRACK_BYTES):
         pos = rec["id_pos"][(rec["c"] == c) & (rec["r"] == r) & rec["id_ok"]][0]
         data, mark = wd_write_sector(data, mark, int(pos) + ID_BYTES, payload, deleted)
     return TrackPlan(rle(dr), writes, data, mark)
-
-
-def _mode_rows(rows):
-    """Per column, the most common value among the rows (first on ties)."""
-    counts = (rows[:, None, :] == rows[None, :, :]).sum(axis=1)
-    return rows[np.argmax(counts, axis=0), np.arange(rows.shape[1])]
-
-
-AGREE_DTYPE = np.dtype(
-    [
-        ("c", "u1"),
-        ("h", "u1"),
-        ("r", "u1"),
-        ("copy", "<i4"),
-        ("reads", "<i4"),
-        ("ok", "<i4"),
-        ("variants", "<i4"),
-        ("stable", "?"),
-    ]
-)
-WEAK_DTYPE = np.dtype(
-    [
-        ("c", "u1"),
-        ("h", "u1"),
-        ("r", "u1"),
-        ("copy", "<i4"),
-        ("rev", "<i4"),
-        ("record", "<i4"),
-        ("start", "<i4"),
-        ("end", "<i4"),
-    ]
-)
-
-
-def _reads(tracks):
-    """``{(c, h, r, copy): [(rev, record)]}`` of the good IDs of every revolution;
-    ``copy`` numbers a revolution's IDs of one (C, H, R) in rotational order."""
-    out = {}
-    for rev, track in enumerate(tracks):
-        rec = track.sectors
-        good = np.flatnonzero(rec["id_ok"] & (rec["id_pos"] >= 0))
-        seen = {}
-        for i in good[np.argsort(rec["id_pos"][good], kind="stable")]:
-            chr_ = (int(rec["c"][i]), int(rec["h"][i]), int(rec["r"][i]))
-            seen[chr_] = seen.get(chr_, -1) + 1
-            out.setdefault((*chr_, seen[chr_]), []).append((rev, int(i)))
-    return out
-
-
-def _weak(tracks, key, reads):
-    """Distinct contents of whole same-size payloads and their minority byte runs."""
-    whole = [
-        (rev, i, tracks[rev].payload(i))
-        for rev, i in reads
-        if not tracks[rev].sectors["flags"][i] & Flag.TRUNCATED
-    ]
-    size = max((len(p) for _, _, p in whole), default=0)
-    whole = [w for w in whole if size and len(w[2]) == size]
-    variants = len({p.tobytes() for _, _, p in whole})
-    if variants < 2:
-        return variants, []
-    rows = np.stack([p for _, _, p in whole])
-    differ = rows != _mode_rows(rows)
-    return variants, [
-        (*key, rev, i, s, e)
-        for (rev, i, _), row in zip(whole, differ)
-        for s, e in zip(*runs(row))
-    ]
-
-
-def compare_revolutions(tracks):
-    """Agreement of each good ID's sector over revolutions, and weak byte runs.
-
-    ``agree`` per (C, H, R) and copy: revolutions read, error-free reads, distinct data and
-    stability. ``weak``: payload runs differing from the per-byte majority.
-    """
-    reads = _reads(tracks)
-    agree = np.zeros(len(reads), AGREE_DTYPE)
-    weak = []
-    for j, key in enumerate(sorted(reads)):
-        errors = [int(tracks[rev].sectors["error"][i]) for rev, i in reads[key]]
-        revs = len({rev for rev, _ in reads[key]})
-        variants, found = _weak(tracks, key, reads[key])
-        weak += found
-        stable = revs == len(tracks) and len(set(errors)) == 1 and variants <= 1
-        agree[j] = (*key, revs, errors.count(SectorError.OK), variants, stable)
-    return agree, np.array(weak, WEAK_DTYPE)

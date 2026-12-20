@@ -16,7 +16,7 @@ distributions only: no titles, names, file names or track contents.
 nybulah survey CORPUS --out DIR --workers 18 [--captures CAPTURE_DIR]
 ```
 
-`nybulah.survey` works as follows:
+`vagrant_moses.images.corpus` works as follows:
 
 1. It lists every image under `CORPUS`, including members of nested zip
    archives.
@@ -24,7 +24,7 @@ nybulah survey CORPUS --out DIR --workers 18 [--captures CAPTURE_DIR]
 3. It writes one row per halftrack (`TRACK_DTYPE`), and every sync length, to
    `DIR/part-*.npz`. An interrupted scan resumes from these parts.
 
-`nybulah.scenarios.summarise` then writes `DIR/summary.json`. `--captures` adds
+`vagrant_moses.images.corpus_stats.summarise` then writes `DIR/summary.json`. `--captures` adds
 a reference disk from saved `nybulah.nibbler` records.
 
 Each track is measured on the revolution that nybulah extracts

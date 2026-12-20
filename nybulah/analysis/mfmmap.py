@@ -9,8 +9,7 @@ from tqdm import tqdm
 from vagrant_moses.images import mfm
 from vagrant_moses.images.diskmap import REGION_DTYPE, DiskMap, Kind, _rows, stability
 from vagrant_moses.images.g64 import FIRST_HALFTRACK, SIDE1
-
-from .mfm import compare_revolutions
+from vagrant_moses.images.mfmcap import compare_revolutions
 
 MFM_KINDS = {
     "sync": Kind.SYNC,
