@@ -12,7 +12,7 @@ import numpy as np
 from tqdm import tqdm
 
 from nybulah.analysis import pattern as pt
-from nybulah.analysis import mfm
+from nybulah import spans
 from nybulah.nibbler import Capture
 
 
@@ -34,7 +34,7 @@ def absent_runs(c, truth, width):
     t = track(truth)
     ref = np.unique(windows(np.concatenate((t, t[: width - 1])), width))
     bad = ~np.isin(windows(c, width), ref)
-    starts, ends = mfm.runs(bad)
+    starts, ends = spans.runs(bad)
     return list(zip(starts.tolist(), (ends + width - 1).tolist()))
 
 
