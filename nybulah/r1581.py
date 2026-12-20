@@ -12,10 +12,10 @@ import time
 import numpy as np
 from tqdm import tqdm
 from vagrant_moses.images import mfm
+from vagrant_moses.images.mfmcap import ST_CRC, MfmCapture
 
 from . import mfmstream as ms
-from .analysis.mfm import ST_CRC, ST_RNF
-from .formats.mfmcap import MfmCapture
+from .analysis.mfm import ST_RNF
 from .link import WATCHDOG_IDLE_S, WATCHDOG_S, HandshakeTimeout
 from .monitor import Monitor, drivecode
 from .opencbm import flags
@@ -56,8 +56,6 @@ SETTLE_S = 0.018  # DOS setval (mrout.src reset_ctl)
 SPINUP_S = 0x50 * 20_000 / 2_000_000  # DOS motoracc ticks x the controller timer
 TB_WRAP_US = 1 << 16
 NOMINAL_US = 200_000  # 300 rpm
-BYTE_US = 32  # one MFM byte at the double-density data rate
-TRACK_BYTES = mfm.TRACK_BYTES
 RNF_REVS = 5  # datasheet: Read Sector / Read Address give up after 5 revolutions
 ST_BUSY, ST_T0, ST_IP, ST_WP, ST_MO = 0x01, 0x04, 0x02, 0x40, 0x80
 ST_FAIL = 0xFF
@@ -350,7 +348,7 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
         revs = 2 + sum(_revs(e) * (e[3] & ms.REP_MAX) for e in entries)
         self._load(STREAM_CODE)
         self.mon.write(self._p, ms.command_list(entries))
-        size = 64 * math.ceil(2 * revs * (TRACK_BYTES + 64) / 64)
+        size = 64 * math.ceil(2 * revs * (mfm.TRACK_BYTES + 64) / 64)
         mon = self.mon
         tmo = self._tmo(RNF_REVS + 1)
         self.mon.write(self._p + LIST_TMO, bytes([tmo]))

@@ -8,12 +8,12 @@ import pytest
 from vagrant_moses.drive import MARK, MfmDisk
 from vagrant_moses.images import d81, mfm
 from vagrant_moses.wd1772 import CPU_HZ, DRQ_WINDOW, NEVER, STATUS_VALID, T0_NEVER
+from vagrant_moses.images.mfm import BYTE_US
+from vagrant_moses.images.mfmcap import ST_CRC, load_captures
 
 from nybulah import cli, disk1581, monitor, r1581, simsrq, simx
 from nybulah import mfmstream as ms
 from nybulah.analysis.mfm import (
-    BYTE_US,
-    ST_CRC,
     ST_DELETED,
     ST_LOST,
     ST_RNF,
@@ -23,7 +23,6 @@ from nybulah.analysis.mfm import (
     unrle,
     wd_write_track,
 )
-from nybulah.formats.mfmcap import load_captures
 from nybulah.link import BASE, WATCHDOG_IDLE_S
 from nybulah.monitor import Monitor, drivecode
 from nybulah.r1581 import ST_BUSY, ST_T0

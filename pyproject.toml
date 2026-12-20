@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nybulah"
-version = "0.3.0"
+version = "0.4.0"
 description = "Commodore 1541/1571 nibbler over OpenCBM without a parallel cable"
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.12"
-dependencies = ["numpy>=1.26", "numba>=0.60", "tqdm>=4.66", "vagrant-moses[images]>=0.40.1", "vice-driver[numpy]>=0.7.0"]
+dependencies = ["numpy>=1.26", "numba>=0.60", "tqdm>=4.66", "vagrant-moses[images]>=0.44.0", "vice-driver[numpy]>=0.7.0"]
 
 [project.optional-dependencies]
 viz = ["matplotlib>=3.8", "pillow>=10.1"]
@@ -23,7 +23,7 @@ include = ["nybulah*"]
 
 [tool.setuptools.package-data]
 "nybulah.drivecode" = ["*.bin"]
-"nybulah" = ["thresholds.json", "fluxview.html"]
+"nybulah" = ["fluxview.html"]
 
 [tool.pylint.design]
 max-args = 8

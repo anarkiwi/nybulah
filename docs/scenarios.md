@@ -20,7 +20,7 @@ nybulah survey CORPUS --out DIR --workers 18 [--captures CAPTURE_DIR]
 
 1. It lists every image under `CORPUS`, including members of nested zip
    archives.
-2. It loads each image with `nybulah.formats.loads`.
+2. It loads each image with `vagrant_moses.images.image.loads`.
 3. It writes one row per halftrack (`TRACK_DTYPE`), and every sync length, to
    `DIR/part-*.npz`. An interrupted scan resumes from these parts.
 
@@ -28,7 +28,7 @@ nybulah survey CORPUS --out DIR --workers 18 [--captures CAPTURE_DIR]
 a reference disk from saved `nybulah.nibbler` records.
 
 Each track is measured on the revolution that nybulah extracts
-(`formats.image.best_revolution`): `find_cycle` per segment of the
+(`vagrant_moses.images.image.best_revolution`): `find_cycle` per segment of the
 `framed_capture` for NIB/NBZ; a G64 track is already one revolution.
 `survey_image(..., revolution=)` takes a different extractor.
 
@@ -39,7 +39,7 @@ Each track is measured on the revolution that nybulah extracts
 | `errors_cap` | `decode_track` codes over the whole capture |
 | `n_gcr_payload`, `n_gcr_tail` | Data blocks with invalid GCR in the block ID, data or checksum, or only in the off bytes after the checksum |
 | `bad_span` | Longest stretch of runs of three or more zero cells, joined across gaps of up to one GCR group (40 bits) |
-| `sim_half`, `sim_next` | Best circular agreement with the track ½ track and 1 track further out, after every sync is cut to 10 bits (`survey.canonical`, FFT cross-correlation) |
+| `sim_half`, `sim_next` | Best circular agreement with the track ½ track and 1 track further out, after every sync is cut to 10 bits (`vagrant_moses.images.regions.canonical`, FFT cross-correlation) |
 | `pair_agree` | The same agreement, measured against a G64 of the same disk stored next to the NIB |
 | `mp_disagree`, `mp_span` | Disagreement between captures of one track, and the longest region that disagrees |
 | `gap_top`, `gap_entropy` | Dominant byte of the sync-framed gaps (up to bit rotation), and the gap byte entropy |
@@ -68,12 +68,12 @@ tracks*. A clean DOS track meets all of these conditions:
 
 The gap rows come from the per-gap columns (`gap_len`, `gap_after`,
 `gap_top`, `gap_hits`, `gap_row`). Fill classes are bytes up to bit rotation (`regions.ROTATION_CLASS`).
-`nybulah/thresholds.json` ships these bounds for `nybulah map`.
+`vagrant_moses/images/thresholds.json` ships these bounds for `nybulah map`.
 
 Two cut-offs are definitions rather than quantiles:
 
 - **No-flux fill:** the majority gap byte class itself contains three zero
-  cells (`scenarios.ILLEGAL_FILL`).
+  cells (`vagrant_moses.images.scenarios.ILLEGAL_FILL`).
 - **Exact cycle:** within 8 bits of `hdr_period`.
 
 ## Corpus
@@ -314,7 +314,7 @@ Measured speed was 299.7–300.4 rpm, derived from `hdr_period`.
   faults.** 0.4% of the disk's data blocks have invalid codes confined to the
   off bytes; 9.5% have invalid GCR inside the checked bytes, against 1.3% on
   corpus DOS tracks.
-- **`analysis.faults.capture_faults` localises 152 decode failures** over all
+- **`vagrant_moses.images.faults.capture_faults` localises 152 decode failures** over all
   segments:
 
   | kind | count |

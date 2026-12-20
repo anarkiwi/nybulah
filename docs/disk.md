@@ -227,7 +227,7 @@ track's.
    sync, or streamed, until a capture repeats and decodes with no sector
    error, at most `--retries` + 1 times. `--archive` keeps every capture as
    `read-*.npz`.
-3. `formats.image.to_g64` keeps each track's best revolution: fewest sector
+3. `vagrant_moses.images.image.to_g64` keeps each track's best revolution: fewest sector
    errors, then highest repetition. `convert caps/ disk.g64` builds the
    same image from the archive.
 

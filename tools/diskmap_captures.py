@@ -11,8 +11,9 @@ import collections
 import json
 import pathlib
 
+from vagrant_moses.images.diskmap import Cls, Kind, Stability, disk_map
+
 from nybulah import fluxcmd, survey, viz
-from nybulah.analysis.diskmap import Cls, Kind, Stability, disk_map
 from nybulah.analysis.fluxview import flux_disk
 
 

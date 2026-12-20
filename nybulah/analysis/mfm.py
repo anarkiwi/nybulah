@@ -14,7 +14,6 @@ from vagrant_moses.images.crc import SYNC3, TABLE, crc16
 from vagrant_moses.images.mfm import (
     WEIGHTS,
     A1,
-    BIT_RATE,
     C2,
     DAM,
     DELETED_DAM,
@@ -36,23 +35,14 @@ from vagrant_moses.images.mfm import (
     Flag,
     MfmTrack,
     build_track,
-    layout_flags,
     cells,
     decode_track,
-    sector_size,
+    size_code,
 )
+from vagrant_moses.images.mfmcap import ST_CRC
 from vagrant_moses.images.sector import SectorError
 
-ST_BUSY, ST_DRQ, ST_LOST, ST_CRC, ST_RNF, ST_DELETED = 1, 2, 4, 8, 16, 32
-BYTE_US = 8 * 1_000_000 // BIT_RATE
-
-
-def size_code(size):
-    """Size code of a 128/256/512/1024-byte sector."""
-    code = int(size).bit_length() - 8
-    if code not in range(4) or 128 << code != size:
-        raise ValueError(f"{size} is not a WD sector size")
-    return code
+ST_BUSY, ST_DRQ, ST_LOST, ST_RNF, ST_DELETED = 1, 2, 4, 16, 32
 
 
 def _words(c):
@@ -94,30 +84,6 @@ def read_track_view(data, mark=None):
     src = np.r_[frames, syncs[keep] - (b[keep] & 1)][order]
     out = np.packbits((words[src, None] >> np.arange(14, -1, -2)) & 1, axis=1)
     return out.ravel(), ends[order]
-
-
-def decode_ids(ids, status, us, index_us=None, cylinder=None, side=None):
-    """Read Address results (six ID bytes, WD status, time in us) as records.
-
-    Positions count :data:`BYTE_US` bytes from the first index edge; with no
-    data field read the error is 27 or OK, from the CRC status bit.
-    """
-    ids = np.asarray(ids, np.uint8).reshape(-1, 6)
-    status = np.asarray(status, np.uint8)
-    us = np.asarray(us, np.float64)
-    t0 = index_us[0] if index_us is not None and len(index_us) else 0.0
-    rec = np.zeros(len(ids), SECTOR_DTYPE)
-    for i, name in enumerate("chrn"):
-        rec[name] = ids[:, i]
-    rec["id_ok"] = (status & ST_CRC) == 0
-    rec["id_pos"] = np.round((us - t0) / BYTE_US)
-    rec["time_us"] = us
-    rec["data_pos"], rec["split"], rec["gap"], rec["gap_std"] = -1, -1, -1, -1
-    rec["size"] = sector_size(rec["n"])
-    rec["error"] = np.where(rec["id_ok"], SectorError.OK, SectorError.HEADER_CHECKSUM)
-    odd = np.where(rec["n"] != SIZE_CODE, Flag.ODD_SIZE, 0)
-    rec["flags"] = odd | layout_flags(rec, np.ones(len(rec), bool), cylinder, side)
-    return MfmTrack(rec, np.zeros(0, np.uint8), TRACK_BYTES)
 
 
 def status_error(status):

@@ -10,12 +10,12 @@ from vagrant_moses.drive import MECH_SYNC
 from vagrant_moses.images.cycle import find_cycle
 from vagrant_moses.images.gcr import bits_per_revolution
 from vagrant_moses.images.sector import SectorError, decode_track
+from vagrant_moses.images.image import Capture as ImageCapture
+from vagrant_moses.images.image import revolution
 from simtool import sim_tool
 
 from nybulah import cli, disk, simsrq, streamprobe
 from nybulah import stream as fmt
-from nybulah.formats.image import Capture as ImageCapture
-from nybulah.formats.image import revolution
 from nybulah.link import BASE
 from nybulah.monitor import Monitor, drivecode
 from nybulah.nibbler import CODE_BASE, CODE_SIZE, SENSE_STREAM, STREAM_TICKS, STREAM_ZP

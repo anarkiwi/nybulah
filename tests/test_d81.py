@@ -1,8 +1,7 @@
 import numpy as np
 from vagrant_moses.images import D81, d81, mfm
 from vagrant_moses.images.sector import SectorError as E
-
-from nybulah.formats import MfmDisk
+from vagrant_moses.images.mfmcap import MfmDisk
 
 
 def test_tracks_roundtrip_with_errors():

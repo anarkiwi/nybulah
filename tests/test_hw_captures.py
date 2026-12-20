@@ -12,10 +12,10 @@ from vagrant_moses.images.cycle import (
     lag_window,
     revolution_spans,
 )
+from vagrant_moses.images.faults import capture_faults
 from vagrant_moses.images.gcr import sectors_per_track, speed_zone
 from vagrant_moses.images.sector import SectorError, decode_track, header_tracks
 
-from nybulah.analysis.faults import capture_faults
 from nybulah.nibbler import Capture
 
 DATA = pathlib.Path(__file__).parent / "data" / "hw"

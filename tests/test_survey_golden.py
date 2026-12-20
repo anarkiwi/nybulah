@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 from test_survey import _nib_disk, weak_nb2
 from vagrant_moses.images import write_g64, write_nib
+from vagrant_moses.images.image import loads, to_g64
 
 from nybulah import survey
-from nybulah.formats import loads, to_g64
 
 DATA = pathlib.Path(__file__).parent / "data"
 GOLDEN = DATA / "survey_golden.npz"

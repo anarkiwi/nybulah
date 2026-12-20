@@ -8,13 +8,13 @@ import pytest
 from PIL import Image
 from vagrant_moses.images import write_g64
 from vagrant_moses.images.g64 import SIDE1
+from vagrant_moses.images.image import to_g64
 
 from nybulah import cli, fluxcmd, fluxhtml, fluxviz
 from nybulah.analysis.fluxsynth import synthetic_flux_disk
 from nybulah.analysis.fluxview import flux_disk
 from nybulah.analysis.synth import synthetic_disk
 from nybulah.fluxcmd import track_keys
-from nybulah.formats import to_g64
 
 KEYS = {2, 6, 10, 14, 24, 41, 62}
 

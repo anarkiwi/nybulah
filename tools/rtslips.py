@@ -12,10 +12,10 @@ import numpy as np
 from tqdm import tqdm
 from vagrant_moses.images import mfm
 from vagrant_moses.images.crc import SYNC3, crc16
+from vagrant_moses.images.mfmcap import MfmCapture, save_captures
 
 from nybulah import disk1581, r1581
 from nybulah.analysis.mfm import false_syncs
-from nybulah.formats.mfmcap import MfmCapture, save_captures
 
 WRAP = r1581.TB_WRAP_US
 DAM_LOW_BIT = mfm.DAM & 1

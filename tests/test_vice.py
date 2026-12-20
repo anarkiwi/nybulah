@@ -10,12 +10,13 @@ import tempfile
 import numpy as np
 import pytest
 from vagrant_moses.images import d71, d81, mfm
+from vagrant_moses.images.mfmcap import ST_CRC
 from vice_driver.vice import Vice, memspace
 
 from nybulah import mfmstream as ms
 from nybulah import r1581, vice
 from nybulah import vicebench as vb
-from nybulah.analysis.mfm import ST_CRC, ST_LOST, ST_RNF, plan_track
+from nybulah.analysis.mfm import ST_LOST, ST_RNF, plan_track
 from nybulah.monitor import drivecode
 from nybulah.nibbler import CODE_BASE, PREP, RESULT, SEEK_CODE, ZP
 

@@ -8,8 +8,9 @@ import json
 import pathlib
 import sys
 
+from vagrant_moses.images.diskmap import disk_map
+
 from nybulah import fluxviz, viz
-from nybulah.analysis.diskmap import disk_map
 from nybulah.analysis.fluxsynth import synthetic_flux_disk
 from nybulah.analysis.fluxview import flux_disk
 from nybulah.analysis.synth import synthetic_disk

@@ -6,17 +6,18 @@ import json
 import pathlib
 
 import numpy as np
-from vagrant_moses.images import d81, mfm
+from vagrant_moses.images import d81, imd, mfm, mfmcap
+from vagrant_moses.images import image as images
 from vagrant_moses.images.d64 import write_d64
+from vagrant_moses.images.diskmap import Cls, disk_map, load_thresholds
 from vagrant_moses.images.g64 import write_g64
 from vagrant_moses.images.p64 import write_p64
 from vagrant_moses.images.sector import SectorError
 
 from . import fluxcmd, viz
-from .analysis.diskmap import Cls, disk_map, load_thresholds
 from .analysis.mfmmap import mfm_disk_map
-from .formats import assemble, imd, mfmcap
-from .formats import image as images
+from .formats import assemble
+from .formats.image import load as load_image
 
 WRITERS = {
     ".g64": lambda img, unf: write_g64(images.to_g64(img, True, unf)),
@@ -42,7 +43,7 @@ def _load(args):
     if disk is not None:
         return disk
     options = {} if args.layout is None else {"layout": args.layout}
-    return images.load(args.source, **options)
+    return load_image(args.source, **options)
 
 
 def _mfm_convert(disk, target):
@@ -266,7 +267,7 @@ class Flux:
     def execute(args, _cbm=None):
         image = _load(args)
         out = fluxcmd.render(
-            image, [images.load(p) for p in args.captures], args, args.source.name
+            image, [load_image(p) for p in args.captures], args, args.source.name
         )
         print(json.dumps(out))
         return out

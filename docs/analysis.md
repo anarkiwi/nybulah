@@ -10,7 +10,7 @@ codec (`mfm`), the 1541 read circuit (`p64`), the D64, D71, D81, G64, NIB/NB2, N
 and P64 formats, and the conversions between them (`convert`). This page covers
 what nybulah builds on them.
 
-## GCR faults (`nybulah.analysis.faults`)
+## GCR faults (`vagrant_moses.images.faults`)
 
 `gcr_faults(bits)` finds and classifies the decode failures in one sync-framed
 stream. `capture_faults(capture, cycle=None)` does the same for every segment
@@ -56,8 +56,9 @@ captures. It also tests whether faults cluster at 256-byte buffer pages
 
 ## Formats (`nybulah.formats`)
 
-`nybulah.formats` loads any image or capture into a `DiskImage` and converts
-between them; the formats and the `DiskImage` API are in [formats.md](formats.md).
+`vagrant_moses.images` loads any image or capture into a `DiskImage` and
+converts between them; `nybulah.formats` adds nibbler capture records and G64
+assembly. See [formats.md](formats.md).
 
 `nybulah.analysis.synth.simulate_capture` generates multi-revolution bit
 streams with a chosen start, bit noise and weak regions. `byte_capture` turns
@@ -66,27 +67,28 @@ measured to within ±3 bits. Both are for tests and tools.
 
 `tests/data/hw` holds captures of a freshly formatted disk read on a 1571.
 `tests/test_corpus.py` checks periods against `header_period` on NIB and NBZ
-images, loose or zipped, loaded through `nybulah.formats.loads`. It runs only when `NYBULAH_CORPUS` names a directory, and
+images, loose or zipped, loaded through `vagrant_moses.images.image.loads`. It runs only when `NYBULAH_CORPUS` names a directory, and
 `NYBULAH_CORPUS_SAMPLE` sets how many images it reads.
 
 ## Corpus survey (`nybulah.survey`, `nybulah.scenarios`)
 
 `nybulah survey CORPUS --out DIR` measures every halftrack of every image
-(files and nested zip members) into resumable columnar parts. It then writes
+(files and nested zip members) with `vagrant_moses.images.survey.measure_image`
+into resumable columnar parts. It then writes
 `summary.json` with scenario prevalence, thresholds derived from clean DOS
 tracks, and the per-scenario behaviour of `find_cycle`. See
 [scenarios.md](scenarios.md).
 
 ## Disk map
 
-`nybulah.analysis.diskmap.disk_map(image, captures=None, bins=2048)` classifies every interval of every
+`vagrant_moses.images.diskmap.disk_map(image, captures=None, bins=2048)` classifies every interval of every
 revolution of every track. `nybulah map IMAGE -o out.{png,svg,apng,html}`
 renders it (`nybulah.viz`); `nybulah info --map` prints one line per track.
 
 **Intervals.** `regions.parse(bits)` splits one circular revolution into syncs,
 the block after each sync (header, data or other, by its first GCR byte), the
 gap after each block's nominal width, and runs of three or more zero cells.
-`nybulah.survey` computes its per-track features from these intervals, so the
+`vagrant_moses.images.survey` computes its per-track features from these intervals, so the
 survey and the map share one parse.
 
 **Angle.** Index-aligned captures (SCP, KryoFlux, P64, indexed reads) keep bit
@@ -97,7 +99,7 @@ range is its own kind.
 
 **Thresholds.** Every bound is a clean-DOS quantile from `scenarios.thresholds`
 (see [scenarios.md](scenarios.md#thresholds)), shipped as
-`nybulah/thresholds.json`; `--thresholds summary.json` uses another survey.
+`vagrant_moses/images/thresholds.json`; `--thresholds summary.json` uses another survey.
 Whole-track kinds are the survey scenarios of the image's own rows.
 
 **Regions.** `DiskMap.regions` has one row per interval: `track` (halftrack
@@ -235,8 +237,8 @@ channel statistics at its known angles.
 
 The media codec (`find_marks`, `decode_track`, `encode_track`, `standard_layout`,
 `best_sectors`, the records, `physical`/`logical`) is `vagrant_moses.images.mfm`;
-`nybulah.analysis.mfm` keeps the WD177x side (`read_track_view`, `false_syncs`,
-`decode_ids`, `decode_reads`, `status_error`, `wd_write_track`, `wd_write_sector`,
+`size_code` is there too, and `decode_ids` is `vagrant_moses.images.mfmcap`;
+`nybulah.analysis.mfm` keeps the WD177x side (`read_track_view`, `false_syncs`, `decode_reads`, `status_error`, `wd_write_track`, `wd_write_sector`,
 `plan_track`, `rle`, `compare_revolutions`).
 
 The 1581 records MFM through a WD1772. Sources: WD1772 datasheet (J.L. Guerin
@@ -291,7 +293,7 @@ each ID is followed by 22 × $4E and each data field by 35 × $4E; each sync is
 12 × $00 then 3 × A1*. The track is 6250 bytes (250 kbit/s at 300 rpm), so
 each byte takes 32 µs.
 
-`decode_ids` turns Read Address lists (six bytes, status, µs) into the same
+`vagrant_moses.images.mfmcap.decode_ids` turns Read Address lists (six bytes, status, µs) into the same
 records. The position is the time since the index divided by 32 µs.
 `decode_reads` turns Read Sector results into records. Status maps as in the
 datasheet status summary: RNF+CRC gives 27, RNF 20 and CRC 23. Lost data

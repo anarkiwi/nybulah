@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 from vagrant_moses.images import mfm
 from vagrant_moses.images.mfm import SectorSpec
-
-from nybulah.formats import MfmDisk, imd, read_imd, write_imd
+from vagrant_moses.images import imd
+from vagrant_moses.images.imd import read_imd, write_imd
+from vagrant_moses.images.mfmcap import MfmDisk
 
 HEADER = b"IMD 1.18: 09/10/2026 12:00:00\r\ntest"
 
