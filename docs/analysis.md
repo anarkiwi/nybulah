@@ -70,7 +70,7 @@ measured to within ±3 bits. Both are for tests and tools.
 images, loose or zipped, loaded through `vagrant_moses.images.image.loads`. It runs only when `NYBULAH_CORPUS` names a directory, and
 `NYBULAH_CORPUS_SAMPLE` sets how many images it reads.
 
-## Corpus survey (`nybulah.survey`, `nybulah.scenarios`)
+## Corpus survey (`nybulah.survey`, `vagrant_moses.images.corpus_stats`)
 
 `nybulah survey CORPUS --out DIR` measures every halftrack of every image
 (files and nested zip members) with `vagrant_moses.images.survey.measure_image`
@@ -97,7 +97,7 @@ survey and the map share one parse.
 track is drawn over its own revolution length; a length outside the clean-DOS
 range is its own kind.
 
-**Thresholds.** Every bound is a clean-DOS quantile from `scenarios.thresholds`
+**Thresholds.** Every bound is a clean-DOS quantile from `corpus_stats.thresholds`
 (see [scenarios.md](scenarios.md#thresholds)), shipped as
 `vagrant_moses/images/thresholds.json`; `--thresholds summary.json` uses another survey.
 Whole-track kinds are the survey scenarios of the image's own rows.
@@ -239,7 +239,7 @@ The media codec (`find_marks`, `decode_track`, `encode_track`, `standard_layout`
 `best_sectors`, the records, `physical`/`logical`) is `vagrant_moses.images.mfm`;
 `size_code` is there too, and `decode_ids` is `vagrant_moses.images.mfmcap`;
 `nybulah.analysis.mfm` keeps the WD177x side (`read_track_view`, `false_syncs`, `decode_reads`, `status_error`, `wd_write_track`, `wd_write_sector`,
-`plan_track`, `rle`, `compare_revolutions`).
+`plan_track`, `rle`).
 
 The 1581 records MFM through a WD1772. Sources: WD1772 datasheet (J.L. Guerin
 edit v1.3), and the 1581 DOS 318045-01 sources `mrout.src` (`fmtrk`),
@@ -330,7 +330,7 @@ errors)` gives the `fmtrk` layout and reproduces D81 error bytes 20, 21, 22,
 Layouts that neither command can write are rejected. `wd_write_track` and
 `wd_write_sector` model the two commands on media.
 
-**Revolutions.** `compare_revolutions` pairs reads of each good ID by
+**Revolutions.** `vagrant_moses.images.mfmcap.compare_revolutions` pairs reads of each good ID by
 (C, H, R, copy). It reports revolutions read, good reads, distinct contents
 and stability. Weak runs are the payload bytes that differ from the per-byte
 majority.

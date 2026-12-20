@@ -18,14 +18,14 @@ from tqdm import tqdm
 from vagrant_moses.images.diskmap import Cls, Kind, Stability, disk_map
 from vagrant_moses.images.image import loads
 
-from nybulah import survey
+from vagrant_moses.images.corpus import read_item
 
 
 def _map(job):
     root, item = job
     start = time.perf_counter()
     try:
-        image = loads(survey.read_item(root, item), item[-1])
+        image = loads(read_item(root, item), item[-1])
         r = disk_map(image, bins=256).regions
         odd = r[r["cls"] > Cls.STANDARD]
         kinds = collections.Counter(

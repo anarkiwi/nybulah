@@ -92,18 +92,11 @@ clock switch both ways), `chunk13` (no memory-read is sent with a count of
 13) and `d64`, `d71`, `d81` (read a known disk, write a random image to a
 blank one, re-read, compare data and error tables).
 
-Differences from the hardware run:
-
-- vagrant-moses times a host program against the first drive of its bus,
-  and a drive that does not lead it misses host edges. Each item therefore
-  runs on a bus led by the drive it times, so `hwcheck` runs once per device.
-  A new leader means a new bus: the drives start cold with their disks, and
-  a 1541 or 1571 keeps its head, stepper phase and DOS track (`$22`).
-- The emulated 1581 leaves DOS a few seconds after `N` reports `00` and
-  holds DATA, so `format-9` is not emulatable; the next rig starts it cold.
-- The emulated 1571 never shows byte ready on VIA1 PA7, so `U0>M1` hangs
-  DOS 3.0; the 1571 is formatted single-sided and the D71 items use
-  images placed on the emulated disk.
+The checklist requires every item to pass. Each device leads the bus for its
+own timing checks. Changing leaders starts the drives cold with their disks.
+The 1541 and 1571 retain the head position, stepper phase and DOS track
+(`$22`). The 1571 formats in its default single-sided mode. The D71 checks
+use double-sided images placed on the emulated disk.
 
 ## Bus sessions
 

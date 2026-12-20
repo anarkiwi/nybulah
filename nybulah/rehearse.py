@@ -29,10 +29,6 @@ from .xhost import Monitor
 
 FORMAT = "N0:REHEARSAL,RH"
 BUS_FLAGS = ("--allow-dos-bump", "--allow-disk-write", "--command-seconds", "300")
-SINGLE_SIDED = (
-    "vagrant-moses' 1571 leaves VIA1 PA7 (byte ready) high, so DOS 3.0 hangs in "
-    "U0>M1 polling it ($9456): the 1571 formats single-sided, in 1541 mode"
-)
 HELD = (
     "{held} held {seconds:g} s after N reported {status}: the emulated drive left DOS"
 )
@@ -138,8 +134,7 @@ class Recorder:
 class Rehearsal:
     """The checklist with its images and logs in workdir.
 
-    Each item runs on a rig led by the drive it times: vagrant-moses runs a host
-    program against its group's leader, so a drive that does not lead loses bits.
+    Each item runs on a rig led by the drive it times.
     """
 
     def __init__(self, workdir, rig=None, expanded=EXPANDED):
@@ -234,7 +229,7 @@ def format_disk(dev):
                     held="+".join(names), seconds=SETTLE_US / 1e6, status=status
                 )
             )
-        return {"status": status} | ({"note": SINGLE_SIDED} if dev == 8 else {})
+        return {"status": status}
 
     return step
 

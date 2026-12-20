@@ -7,10 +7,28 @@ of ones in ``value``.
 """
 
 import numpy as np
-from vagrant_moses.drive import MARK, MECH_BYTE, MECH_SYNC, Disk, MfmDisk, MfmTrack
-from vagrant_moses.drive import Track
+from vagrant_moses.drive import MARK, Disk, MfmDisk, MfmTrack
+from vagrant_moses.drive import Track, log_bytes, true_syncs
 from vagrant_moses.images import disks, mfm
 from vagrant_moses.images.gcr import encode_bits
+
+__all__ = [
+    "Disk",
+    "MfmDisk",
+    "MfmTrack",
+    "Track",
+    "MARK",
+    "HT_MAX",
+    "WD",
+    "media",
+    "g64_media",
+    "mfm_media",
+    "place_head",
+    "track_cells",
+    "log_bytes",
+    "true_syncs",
+    "sync_track",
+]
 
 HT_MAX = 84
 WD = 0x6000
@@ -53,28 +71,6 @@ def track_cells(drive, halftrack, side=0):
     """The cells the drive's disk holds at a halftrack, None where never given."""
     track = drive.disk().tracks.get((side, halftrack))
     return None if track is None else track.cells
-
-
-def log_bytes(log):
-    """``(bytes, times)`` of the byte-ready events in a ``mech`` trace."""
-    events = log[log["kind"] == MECH_BYTE]
-    return bytes(events["value"].astype(np.uint8)), events["t0"].copy()
-
-
-def true_syncs(log, data):
-    """``(positions, runs)`` of the logged syncs inside a capture of ``data``.
-
-    The capture must be one contiguous run of the latched bytes.
-    """
-    stream, times = log_bytes(log)
-    first = stream.find(bytes(data))
-    if first < 0:
-        raise ValueError("capture is not a contiguous run of latched bytes")
-    syncs = log[log["kind"] == MECH_SYNC]
-    pos = np.searchsorted(times, syncs["t1"]) - first
-    runs = syncs["value"].astype(np.int64)
-    keep = (pos > 0) & (pos < len(data))
-    return pos[keep], runs[keep]
 
 
 def sync_track(runs, cells, seed=0, gaps=(1, 40)):
