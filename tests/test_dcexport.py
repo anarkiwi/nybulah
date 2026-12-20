@@ -77,6 +77,7 @@ def test_clock_programs_switch_a_1571(manifest):
     mon.start()
     for name, fast in (("clock2_1571", True), ("clock1_1571", False)):
         prog = p[f"{name}.bin"]
+        assert prog["target_mhz"] == 1 + fast
         mon.write(prog["load"], (out / prog["file"]).read_bytes())
         mon.link.send(b"J" + struct.pack("<H", prog["entry"]))
         mon.link.use_clock(fast)
