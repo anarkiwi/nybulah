@@ -14,7 +14,7 @@ before moving on. Records stream as JSON lines to
 
 ## Flashing the ZoomFloppy firmware
 
-Use the [xumer build and recovery instructions](https://github.com/anarkiwi/xumer/blob/cdaa89c57ca075a1ff4506a6c408b24fad95374d/docs/build.md)
+Use the [xumer build and recovery instructions](https://github.com/anarkiwi/xumer/blob/0623b9f8cc93d0d2bcc0b8120c4f20a66f2cd3c8/docs/build.md)
 at the Git revision pinned in pyproject.toml. Install its host package,
 Git and libusb 1.0. Run `xumer udev` to inspect the rule and
 `xumer udev --install` as root to install it. Keep the known-good

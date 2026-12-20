@@ -28,7 +28,7 @@ def test_bus_session(capsys):
     assert report["ok"], rows
     assert report["summary"]["8"]["model"] == "1541"
     assert any("HELLO" in line for line in rows[3]["files"])
-    assert not report["bus"]["low"]
+    assert report["bus"]["low"] == ["CLK"]
 
 
 @pytest.mark.parametrize(

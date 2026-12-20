@@ -5,7 +5,7 @@ import struct
 
 import numpy as np
 import pytest
-from xumer.constants import Lines, Op
+from xumer.constants import IEC, Lines, Op
 from xumer.errors import XumerError, XumerTimeout
 
 from nybulah import rehearse
@@ -42,7 +42,7 @@ def test_absent_device_and_raw_atn(adapter):
     adapter.iec.atn(bytes([0x20 + UNIT, 0x6F]), after="release")
     adapter.iec.open(UNIT, 15, b"UI")
     adapter.iec.close(UNIT, 15)
-    assert adapter.lines() & (Lines.CLK | Lines.ATN) == 0
+    assert adapter.lines() & (Lines.CLK | Lines.ATN) == Lines.CLK
 
 
 def test_line_ops_drive_the_wires(rig, adapter):
@@ -83,6 +83,20 @@ def test_traced_iec_ops_are_not_modelled(adapter):
         adapter.bus_command(
             Op.iec_listen, params=bytes([UNIT, 15]), flags=1 << 7, in_len=64
         )
+
+
+def test_snapshot_preserves_pending_reset_release(rig):
+    rig.reset(IEC["reset_hold_ms"])
+    assert rig.drives[UNIT].halted
+    snap = rig.snapshot()
+    release, unit = rig.bus.reset_state.events[0]
+    assert unit == UNIT
+    rig.bus.idle(release - rig.bus.t)
+    assert not rig.drives[UNIT].halted
+    rig.restore(snap)
+    assert rig.drives[UNIT].halted
+    rig.bus.idle(release - rig.bus.t)
+    assert not rig.drives[UNIT].halted
 
 
 def test_snapshot_restores_memory_and_time(rig, adapter):

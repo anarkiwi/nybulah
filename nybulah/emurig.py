@@ -215,11 +215,18 @@ class Rig:  # pylint: disable=too-many-instance-attributes
     def snapshot(self):
         """The drives, their media and the wires, for restore() on a rig built alike."""
         bus = self.bus
-        return {"bus": bus.bus.save(), "t": bus.t, "out": bus.out, "end": bus.bus_end}
+        return {
+            "reset": bus.reset_state,
+            "bus": bus.bus.save(),
+            "t": bus.t,
+            "out": bus.out,
+            "end": bus.bus_end,
+        }
 
     def restore(self, snap):
         """Go back to a snapshot()."""
         bus = self.bus
+        bus.reset_state = snap["reset"]
         bus.bus.load(snap["bus"])
         bus.t, bus.out, bus.bus_end = snap["t"], snap["out"], snap["end"]
         bus.frame = None
@@ -251,8 +258,6 @@ class Rig:  # pylint: disable=too-many-instance-attributes
         """RESET held hold_ms, every drive reset, RESET released."""
         self.bus.put(int(Lines.RESET))
         self.bus.idle(hold_ms * 1000)
-        for drive in self.drives.values():
-            drive.reset()
         self.bus.put(0)
         self.active = self.listening = None
 
