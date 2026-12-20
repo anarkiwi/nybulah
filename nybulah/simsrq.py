@@ -10,6 +10,7 @@ import dataclasses
 from functools import cached_property
 
 from vagrant_moses import hostprog as hp
+from xumer import stream as framing
 
 from . import adapterprog as prog
 from . import stream as fmt
@@ -31,7 +32,7 @@ STREAM_FIRMWARE = 12
 SR_PERIOD = SRQ_SEND  # drive/stream.s: cycles between SDR writes
 USB_BANK = 32
 # A 32-byte full-speed bulk IN transaction: token, data (SYNC PID data CRC16 EOP)
-# and handshake packets plus two turnarounds of 7.5 bit times, at 12 Mbit/s.
+# and handshake packets plus two turnarounds.
 USB_PACKET_US = (35 + (8 + 8 + 8 * USB_BANK + 16 + 3) + 19 + 15) / 12
 STREAM_TIMEOUT_US = 20_000.0  # no SRQ fall: drive gone (metadata every <256 cycles)
 SRQ_BITS = tuple((7 - k, None) for k in range(8))  # (DATA, CLK) byte bit of bit k
@@ -205,7 +206,7 @@ class SimSRQ(SimX):
         return prog.Schedule(st.period, tuple(events), last)
 
     def srq2_stream(self, size, packet_us=USB_PACKET_US, frame=None):
-        """Firmware v12 streaming receive (2 MHz): adapter output, at most size bytes.
+        """Xumer streaming receive (2 MHz): adapter output, at most size bytes.
 
         The host drains one 32-byte packet per packet_us; frame is the clock of the
         poll after each byte that must see SRQ high (default: the latest allowed).
@@ -295,58 +296,44 @@ class UsbIn:
     packet_us after hand-off; a bank still waiting when needed is an overrun."""
 
     def __init__(self, size, packet_us):
-        self.size, self.packet_us = size, packet_us
+        self.capacity = (size // framing.UNIT - 1) * framing.PAYLOAD
+        self.packet_us = packet_us
         self.out = bytearray()
+        self.meta = bytearray()
         self.flight = []
-        self.stopped = None
 
-    def _byte(self, t, b):
-        if len(self.out) % USB_BANK == 0:
+    def ahead(self, gap_us):
+        """Safe batch through the first possible blocked bank or truncation."""
+        n = len(self.out)
+        room = max(0, self.capacity - n)
+        short = framing.PAYLOAD - USB_BANK
+        if self.packet_us <= short * gap_us:
+            return room + 1
+        offset = n % framing.PAYLOAD
+        edge = USB_BANK if offset < USB_BANK else framing.PAYLOAD
+        if offset in (0, USB_BANK):
+            return 1
+        return min(room + 1, edge - offset)
+
+    def put(self, t, b, meta):
+        """A full unit hands off the second bank with bitmap, sequence and tag."""
+        if len(self.out) >= self.capacity:
+            return fmt.A_TRUNCATED
+        offset = len(self.out) % framing.PAYLOAD
+        if offset in (0, USB_BANK):
             self.flight = [d for d in self.flight if d > t]
             if len(self.flight) >= 2:
                 return fmt.A_OVERRUN
         self.out.append(b)
-        if len(self.out) % USB_BANK == 0:
+        self.meta.append(meta)
+        if offset + 1 in (USB_BANK, framing.PAYLOAD):
             last = self.flight[-1] if self.flight else t
             self.flight.append(max(t, last) + self.packet_us)
         return None
 
-    def ahead(self, gap_us):
-        """Bytes to put before, and including, the first that may be truncated or, with
-        bytes at least gap_us apart, overrun: each before it can be put at any time.
-        A packet in USB_BANK / 2 such gaps never leaves two banks waiting."""
-        n = len(self.out)
-        room = max(0, (self.size - 5 - n) // 2 + 1)
-        if self.packet_us <= USB_BANK // 2 * gap_us:
-            return room + 1
-        edge = n if n % USB_BANK == 0 else n + USB_BANK - 1 - n % USB_BANK
-        bank = max(0, -(-(edge - n - 1) // 2))
-        return min(bank, room) + 1
-
-    def put(self, t, b, meta):
-        """Store a received byte (escaped) at time t; an adapter code stops it."""
-        pair = meta or b == fmt.ESC
-        if len(self.out) + 2 + pair > self.size - 2:
-            return fmt.A_TRUNCATED
-        for x in ((fmt.ESC, b) if pair else (b,)):
-            code = self._byte(t, x)
-            if code is not None:
-                return code
-        return None
-
     def close(self, code):
-        """Output with the trailer; a dangling ESC takes the code as its second byte."""
-        if len(self.out) % USB_BANK and self.out[-1] == fmt.ESC and self._open_esc():
-            self.out.append(code)
-        else:
-            self.out += bytes((fmt.ESC, code))
-        return bytes(self.out)
-
-    def _open_esc(self):
-        i = len(self.out)
-        while i and self.out[i - 1] == fmt.ESC:
-            i -= 1
-        return (len(self.out) - i) % 2 == 1
+        """Flush the payload and terminal unit."""
+        return framing.encode(self.out, self.meta, code)
 
 
 def make(cyc=1.0, rise=0.5, peers=0, dev=8, **kw):

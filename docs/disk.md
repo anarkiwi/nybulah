@@ -31,6 +31,18 @@ verified.
 | Raw disk | `nybulah.rawdisk` | Raw track jobs: captures to G64, fits raw tracks to the drive, writes and verifies them |
 | Simulator | `nybulah.sim`, `simdisk`, `simhost`, `simx`, `simsrq`, `adapterprog` | vagrant-moses native drives in their DOS idle state; media and trace helpers; host and adapter stand-ins, burst transfers as host programs |
 
+### Simulating a drive through xumer
+
+`nybulah.simmodel.adapter_for(cbm)` opens a xumer adapter on a timed
+`simx` or `simsrq` drive. Use it with `nybulah.xhost.Monitor`.
+The fake IEC drive sends M-R, M-W and M-E to the emulated drive.
+The timed callbacks run the handshake, XB or SRQ bursts and SRQ capture
+against that same CPU. The simulator models the two USB banks and reports
+elapsed virtual time, partial transfers and terminal units to xumer.
+`tests/test_adapterprog.py` compares the host programs with a Python
+reference. `python -m tools.whole_disk --limit 155` exercises the 1581
+write, streamed verification and read paths on a generated D81.
+
 ## Drive routines
 
 `track.s` is assembled once per model (`track_1541.bin`, `track_1571.bin`):

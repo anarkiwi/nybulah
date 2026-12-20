@@ -235,7 +235,7 @@ def srq_write(sim, data, f=None):
 
 
 def srq2_stream(sim, size, packet_us=USB_PACKET_US, frame=None):
-    """The firmware v12 stream."""
+    """The xumer SRQ stream."""
     st, skew = sim._srq_timing(8), prog.clocks(sim.skew)
     frame = (st.frame[1] if frame is None else frame) + skew
     polls = prog.clocks(STREAM_TIMEOUT_US) // st.poll + 1

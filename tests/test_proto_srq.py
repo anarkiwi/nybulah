@@ -32,16 +32,20 @@ def latch(d):
     return value
 
 
-def session(fast=False, peers=0, seed=0, rise=1.0, **kw):
-    """Started s4 Monitor on a timed 1571 (DOS CIA state) at device 9."""
-    retries = kw.pop("retries", 3)
-    cbm = simsrq.make(1.0, rise=rise, peers=peers, dev=9, seed=seed, **kw)
-    d = cbm.drive
+def init_dos(d):
+    """Set up zero page and the serial port as DOS leaves them."""
     d.write(0x30, ZP)
     d.poke(CIA + 4, DOS_CIA["latch"])
     d.poke(CIA + 5, 0)
     d.poke(CIA + 13, 0x80 | DOS_CIA["mask"])
     d.poke(CIA + 14, DOS_CIA["cra"])
+
+
+def session(fast=False, peers=0, seed=0, rise=1.0, **kw):
+    """Started s4 Monitor on a timed 1571 (DOS CIA state) at device 9."""
+    retries = kw.pop("retries", 3)
+    cbm = simsrq.make(1.0, rise=rise, peers=peers, dev=9, seed=seed, **kw)
+    init_dos(cbm.drive)
     mon = Monitor(cbm, 9, "s4")
     mon.link.retries = retries
     mon.start()

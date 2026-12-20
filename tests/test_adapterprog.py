@@ -1,20 +1,23 @@
 """Burst transfers as host programs against the Python reference (adapterref): the same
 bytes, adapter codes and drive memory, host times within one adapter clock."""
 
-import struct
-
 import numpy as np
 import pytest
 from adapterref import install
-from test_proto_srq import session as srq_session
-from test_r1581 import mfm_media, sectors, stream_rig
+from test_proto_srq import init_dos
+from test_r1581 import mfm_media, sectors
 from xsim import rand
-from xsim import session as xb_session
+from vagrant_moses.images.sector import SectorError, decode_track
+from xumer.errors import TransferError, XumerTimeout
+from xumer.monitor import MonitorError, OP_R, OP_W
 
 from nybulah import adapterprog as prog
-from nybulah import r1581, simx
+from nybulah import r1581, simx, simsrq
 from nybulah import stream as fmt
-from nybulah.fastx import ChecksumError
+from nybulah.nibbler import Nibbler
+from nybulah.simdisk import g64_media
+from nybulah.simmodel import adapter_for, stream_drive
+from nybulah.xhost import Monitor
 from nybulah.opencbm import IEC_CLOCK, IEC_DATA, IEC_SRQ
 from nybulah.sim import reset
 from nybulah.simsrq import USB_PACKET_US, UsbIn
@@ -43,7 +46,7 @@ def outcome(op):
     """op's result, or its exception's type and partial bytes."""
     try:
         return op()
-    except (simx.XError, ChecksumError) as e:
+    except (TransferError, XumerTimeout, MonitorError) as e:
         return type(e).__name__, getattr(e, "partial", None)
 
 
@@ -55,10 +58,22 @@ def round_trip(pair, mon_of, base, seed, n=300):
         mon = mon_of(cbm)
         wrote = outcome(lambda mon=mon: mon.write(base, data))
         read = outcome(lambda mon=mon: mon.read(base, n))
-        got.append((wrote, cbm.drive.read(base, n), read, mon.link.rejects))
+        got.append((wrote, cbm.drive.read(base, n), read, mon.rejects))
     assert got[0] == got[1]
     same(*pair)
     return got[0], data
+
+
+def session(model, fast=False, **kw):
+    factory = simx.make if model == "1541" else simsrq.make
+    cbm = factory(model=model, dev=9, rise=1.0, **kw)
+    if model == "1571":
+        init_dos(cbm.drive)
+    mon = Monitor(adapter_for(cbm), cbm.dev, model)
+    mon.start()
+    if fast:
+        mon.set_fast(True)
+    return cbm, mon
 
 
 def both(make):
@@ -67,9 +82,6 @@ def both(make):
     native, handle = make()
     ref, ref_handle = make()
     install(ref)
-    link = getattr(ref_handle, "link", None) or ref_handle.mon.link
-    speed = link.speeds[link.fast]
-    link.rx, link.tx = getattr(ref, f"{speed}_read"), getattr(ref, f"{speed}_write")
     handles = {id(native): handle, id(ref): ref_handle}
     return (native, ref), lambda cbm: handles[id(cbm)]
 
@@ -77,7 +89,7 @@ def both(make):
 @pytest.mark.parametrize("seed", range(3))
 @pytest.mark.parametrize("ppm", [0.0, -170.0, 170.0])
 def test_xb_on_a_1541_matches_the_reference(seed, ppm):
-    pair, mon_of = both(lambda: xb_session(fw=10, seed=seed))
+    pair, mon_of = both(lambda: session("1541", seed=seed))
     for cbm in pair:
         faults(cbm, seed)
         cbm.ppm, cbm.skew = ppm, 0.3 * (seed - 1)
@@ -88,7 +100,7 @@ def test_xb_on_a_1541_matches_the_reference(seed, ppm):
 @pytest.mark.parametrize("fast", [False, True])
 @pytest.mark.parametrize("seed", range(3))
 def test_srq_on_a_1571_matches_the_reference(fast, seed):
-    pair, mon_of = both(lambda: srq_session(fast, seed=seed))
+    pair, mon_of = both(lambda: session("1571", fast, seed=seed))
     for cbm in pair:
         faults(cbm, seed, lines=(IEC_DATA,))
         cbm.ppm, cbm.skew = 150.0 * (seed - 1), 0.2 * (1 - seed)
@@ -100,24 +112,25 @@ def test_srq_on_a_1571_matches_the_reference(fast, seed):
 @pytest.mark.parametrize("seed", range(2))
 def test_margins_broken_fail_alike(seed):
     """Past the write hold slack the checks fail; both adapters fail the same way."""
-    pair, mon_of = both(lambda: srq_session(True, seed=seed))
+    pair, mon_of = both(lambda: session("1571", True, seed=seed))
     for cbm in pair:
         cbm.data_skew = -0.4
     ((wrote, _), *_), _ = round_trip(pair, mon_of, 0x6000, seed, 100)
-    assert wrote == "ChecksumError"
+    assert wrote == "MonitorError"
 
 
 @pytest.mark.parametrize("skew", [-6.0, -3.5, 2.5, 4.5])
 def test_skews_past_the_margins_match_the_reference(skew):
     """Samples clamped to the detection and write frames overlapping their neighbours."""
-    pair, mon_of = both(lambda: srq_session(True, retries=0))
+    pair, mon_of = both(lambda: session("1571", True))
     got = []
     for cbm in pair:
-        link = mon_of(cbm).link
+        host = mon_of(cbm).session
+        link = host.link
         cbm.drive.write(0x6000, rand(64, 3))
-        link.send(b"R" + struct.pack("<HH", 0x6000, 64))
+        host.send_command(0x6000, 64, OP_R)
         cbm.skew = skew
-        got.append(outcome(lambda link=link: link.rx(64)))
+        got.append(outcome(lambda link=link: link.read(64, timeout=2)))
         cbm.skew = 0.0
         cbm.settle()
     assert got[0] == got[1] != rand(64, 3)
@@ -126,22 +139,23 @@ def test_skews_past_the_margins_match_the_reference(skew):
 
 @pytest.mark.parametrize("lag", [-4.0, -2.5, 3.0])
 def test_data_skews_past_the_margins_match_the_reference(lag):
-    pair, mon_of = both(lambda: srq_session(True, retries=0))
+    pair, mon_of = both(lambda: session("1571", True))
     got = []
     for cbm in pair:
-        link = mon_of(cbm).link
-        link.send(b"W" + struct.pack("<HH", 0x6100, 64))
+        host = mon_of(cbm).session
+        link = host.link
+        host.send_command(0x6100, 64, OP_W)
         cbm.data_skew = lag
-        link.tx(rand(64, 4))
+        link.write(rand(64, 4), timeout=2)
         cbm.data_skew = 0.0
-        got.append((link.rx(3), cbm.drive.read(0x6100, 64)))
+        got.append((host.response(), cbm.drive.read(0x6100, 64)))
     assert got[0] == got[1] and got[0][1] != rand(64, 4)
     same(*pair)
 
 
 @pytest.mark.parametrize("slice_us", [60.0, 80.0, 100.0, 120.0, 150.0, 200.0])
 def test_slices_pauses_and_gaps_match_the_reference(slice_us):
-    pair, mon_of = both(lambda: xb_session(fw=10, slice_us=slice_us))
+    pair, mon_of = both(lambda: session("1541", slice_us=slice_us))
     for cbm in pair:
         cbm.pause = {cbm.ordinal + 5: 300.0, cbm.ordinal + 70: 120.0}
         cbm.gap = 50
@@ -150,22 +164,23 @@ def test_slices_pauses_and_gaps_match_the_reference(slice_us):
 
 
 def test_a_drive_gone_times_out_alike():
-    pair, _ = both(lambda: xb_session(fw=10, timeout_us=900.0, slice_us=200.0))
+    pair, mon_of = both(lambda: session("1541", timeout_us=900.0, slice_us=200.0))
     for cbm in pair:
         reset(cbm.drive)
-        with pytest.raises(simx.XTimeout):
-            cbm.xb_write(b"\x01\x02")
+        with pytest.raises(XumerTimeout):
+            mon_of(cbm).session.link.write(b"\x01\x02", timeout=2)
     same(*pair)
     assert pair[0].retracts == pair[1].retracts > 2
 
 
 def test_a_missing_srq_byte_fails_alike():
-    pair, mon_of = both(lambda: srq_session(True, retries=0))
+    pair, mon_of = both(lambda: session("1571", True))
     partial = []
     for cbm in pair:
-        mon_of(cbm).link.send(b"R" + struct.pack("<HH", 0x6000, 20))
-        with pytest.raises(simx.XError) as e:
-            cbm.srq2_read(64)
+        host = mon_of(cbm).session
+        host.send_command(0x6000, 20, OP_R)
+        with pytest.raises((TransferError, XumerTimeout)) as e:
+            host.link.read(64, timeout=2)
         partial.append(e.value.partial)
     assert partial[0] == partial[1] and len(partial[0]) == 20
     same(*pair)
@@ -177,7 +192,7 @@ def media_fixture():
 
 
 def rig_1581(media):
-    cbm, _, drive = stream_rig(media, cylinder=20)
+    cbm, drive = stream_drive(media, cylinder=20)
     drive.motor(True)
     drive.home(20)
     drive.seek(20)
@@ -196,7 +211,7 @@ def test_srq_and_the_stream_on_a_1581_match_the_reference(media, packet_us):
         drv.mon.write(r1581.BUFFER, rand(700, 2))
         raw.append((drv.mon.read(r1581.BUFFER, 700), drv.read_track(1).meta, seen))
     assert raw[0] == raw[1]
-    assert raw[0][0] == rand(700, 2) and drives(pair[0]).mon.link.rejects == 1
+    assert raw[0][0] == rand(700, 2) and drives(pair[0]).mon.rejects == 1
     assert raw[0][1]["adapter"] == ("done" if packet_us < 100 else "overrun")
     same(*pair)
 
@@ -214,7 +229,7 @@ def recording(cbm, packet_us):
 
 
 def test_fault_on_a_line_without_a_bit_is_refused_for_writes():
-    cbm, _ = srq_session(True)
+    cbm, _ = session("1571", True)
     cbm.faults[cbm.ordinal] = (0, IEC_SRQ)
     with pytest.raises(ValueError, match="no byte bit"):
         cbm.srq2_write(b"\x55")
@@ -271,3 +286,27 @@ def test_a_schedule_refuses_a_first_byte_past_its_frame():
     sched = prog.Schedule(100, ((0, (1, 0)),), ((0, (1, 0)),), ((150, (1, 0)),))
     with pytest.raises(ValueError, match="past its frame"):
         _ = sched.head
+
+
+@pytest.mark.parametrize("model", ["1541", "1571", "1581"])
+def test_monitor_stops_and_restarts_after_reset(model):
+    cbm, mon = session(model, model == "1571")
+    with mon.cbm as adapter:
+        mon.stop()
+        cbm.settle()
+        assert cbm.drive.halted
+        adapter.reset_bus()
+        mon.start()
+        assert mon.read(0x500, 16) == cbm.drive.read(0x500, 16)
+        mon.stop()
+
+
+def test_1571_nibbler_stream_through_xumer(g64):
+    _, mon = session("1571", disk=g64_media(g64), halftrack=36, firmware=12)
+    with mon.cbm:
+        with Nibbler(mon, "1571", spinup_s=0, sleep=lambda _: None) as nib:
+            cap = nib.stream(36)
+        mon.stop()
+        assert cap.stream_status == {"adapter": "done", "drive": "done"}
+        assert (decode_track(cap.bits(), 18).errors == SectorError.OK).all()
+        assert not mon.fast
