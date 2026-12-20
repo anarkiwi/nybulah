@@ -9,6 +9,8 @@ import numba
 import numpy as np
 from vagrant_moses.images.gcr import to_bits
 
+from .spans import runs
+
 ZEROS = 2
 TOLERANCE = 1e-9
 ROUNDS = 200
@@ -35,46 +37,47 @@ def _smooth(bits, ctx, gcr, noise, switch):
         emit[t, 1] = noise if bits[t] else 1.0 - noise
     alpha = np.empty((n, 2))
     scale = np.empty(n)
-    prev = np.array([1.0 - switch[0], switch[0]])
+    to_noise, to_gcr = switch
+    clean, noisy = 1.0 - to_noise, to_noise
     for t in range(n):
-        if t:
-            prev = np.array(
-                [
-                    alpha[t - 1, 0] * (1.0 - switch[0]) + alpha[t - 1, 1] * switch[1],
-                    alpha[t - 1, 0] * switch[0] + alpha[t - 1, 1] * (1.0 - switch[1]),
-                ]
-            )
-        alpha[t] = prev * emit[t]
-        scale[t] = alpha[t].sum()
-        alpha[t] /= scale[t]
+        clean *= emit[t, 0]
+        noisy *= emit[t, 1]
+        scale[t] = clean + noisy
+        clean /= scale[t]
+        noisy /= scale[t]
+        alpha[t, 0], alpha[t, 1] = clean, noisy
+        clean, noisy = (
+            clean * (1.0 - to_noise) + noisy * to_gcr,
+            clean * to_noise + noisy * (1.0 - to_gcr),
+        )
     post = np.empty(n)
     moves = np.zeros(2)
     stays = np.zeros(2)
-    beta = np.ones(2)
+    clean = noisy = 1.0
     for t in range(n - 1, -1, -1):
-        g = alpha[t] * beta
-        post[t] = g[1] / g.sum()
+        joint = alpha[t, 1] * noisy
+        post[t] = joint / (alpha[t, 0] * clean + joint)
         if t == 0:
             break
-        e = emit[t] * beta / scale[t]
-        moves[0] += alpha[t - 1, 0] * switch[0] * e[1]
-        moves[1] += alpha[t - 1, 1] * switch[1] * e[0]
-        stays[0] += alpha[t - 1, 0] * (1.0 - switch[0]) * e[0]
-        stays[1] += alpha[t - 1, 1] * (1.0 - switch[1]) * e[1]
-        beta = np.array(
-            [
-                (1.0 - switch[0]) * e[0] + switch[0] * e[1],
-                switch[1] * e[0] + (1.0 - switch[1]) * e[1],
-            ]
-        )
+        left = emit[t, 0] * clean / scale[t]
+        right = emit[t, 1] * noisy / scale[t]
+        moves[0] += alpha[t - 1, 0] * to_noise * right
+        moves[1] += alpha[t - 1, 1] * to_gcr * left
+        stays[0] += alpha[t - 1, 0] * (1.0 - to_noise) * left
+        stays[1] += alpha[t - 1, 1] * (1.0 - to_gcr) * right
+        clean = (1.0 - to_noise) * left + to_noise * right
+        noisy = to_gcr * left + (1.0 - to_gcr) * right
     return post, moves / (moves + stays), np.log(scale).sum()
 
 
 def noise_posterior(bits):
     """Per bit: posterior probability that the noise source read it."""
     bits = np.asarray(bits, np.int64)
+    return _fit(bits, contexts(bits))
+
+
+def _fit(bits, ctx):
     n = len(bits)
-    ctx = contexts(bits)
     gcr = np.full(1 << ZEROS, 0.5)
     gcr[0] = 1.0
     noise, switch, last = 0.5, np.full(2, 1.0 / n), -np.inf
@@ -96,10 +99,13 @@ def noise_runs(bits):
     """``(first, end)`` bit spans the noise source read (posterior above even),
     each holding a zero run GCR cannot write."""
     bits = np.asarray(bits, np.int64)
-    noisy = noise_posterior(bits) > 0.5 if bits.size else np.zeros(0, bool)
-    edges = np.flatnonzero(np.diff(np.concatenate(([0], noisy.view(np.int8), [0]))))
-    first, end = edges[::2], edges[1::2]
-    illegal = np.concatenate(([0], np.cumsum((bits == 0) & (contexts(bits) == 0))))
+    ctx = contexts(bits)
+    illegal = (bits == 0) & (ctx == 0)
+    if not illegal.any():
+        return np.empty(0, np.int64), np.empty(0, np.int64)
+    noisy = _fit(bits, ctx) > 0.5
+    first, end = runs(noisy)
+    illegal = np.concatenate(([0], np.cumsum(illegal)))
     keep = illegal[end] > illegal[first]
     return first[keep], end[keep]
 
@@ -111,13 +117,13 @@ def absorbable(data, latched):
     """
     data = np.asarray(data, np.uint8)
     first, end = noise_runs(to_bits(data))
+    out = np.zeros(len(data), np.int64)
+    if not first.size:
+        return out, np.zeros(len(data), bool)
     byte = np.zeros(len(data) + 1, np.int64)
     np.add.at(byte, first // 8, 1)
     np.add.at(byte, (end - 1) // 8 + 1, -1)
     noisy = np.cumsum(byte)[:-1] > 0
-    out = np.zeros(len(data), np.int64)
-    if not first.size:
-        return out, noisy
     j = 8 * np.arange(len(data)) - np.asarray(latched, np.int64)
     last = (j - 1) // 8
     r = np.maximum(np.searchsorted(first, j, side="left") - 1, 0)

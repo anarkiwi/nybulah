@@ -3,6 +3,8 @@ and the turns inside them a position placed by another pass lands on."""
 
 import numpy as np
 
+from .spans import runs
+
 REPEAT_SPAN = 16
 
 
@@ -65,9 +67,10 @@ def known_span(q, n):
     """``(first, valid)``: the longest run of consecutive BITS indices among
     ``q`` inside ``n`` bytes, ``valid`` just past it."""
     q = np.asarray(q, np.int64)
-    mark = np.zeros(n + 2, np.int8)
-    mark[q[(q >= 0) & (q < n)] + 1] = 1
-    edges = np.flatnonzero(np.diff(mark)).reshape(-1, 2)
-    if not edges.size:
+    mark = np.zeros(n, bool)
+    mark[q[(q >= 0) & (q < n)]] = True
+    first, end = runs(mark)
+    if not first.size:
         return 0, 0
-    return tuple(int(e) for e in edges[np.argmax(edges[:, 1] - edges[:, 0])])
+    longest = np.argmax(end - first)
+    return int(first[longest]), int(end[longest])

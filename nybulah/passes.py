@@ -14,6 +14,7 @@ from vagrant_moses.images.capture import trailing_ones
 from vagrant_moses.images.gcr import NOMINAL_RPM, SYNC_MIN_BITS, bit_rate, to_bits
 
 from .eventalign import align
+from .spans import runs as mask_runs
 from .turns import known_span, nearest_turn, recurs, repeats, turns
 from .unstable import absorbable
 
@@ -209,11 +210,12 @@ def _matcher_idle(data, s, k):
 
 def _one_angle(keys, period):
     """Per window: no equal window lies other than whole periods away."""
-    _, inv, counts = np.unique(keys, return_inverse=True, return_counts=True)
+    _, first, inv = np.unique(keys, return_index=True, return_inverse=True)
     if period is None:
-        return counts[inv] == 1
-    pairs = np.unique(np.stack((inv, np.arange(len(keys)) % period)), axis=1)
-    return np.bincount(pairs[0], minlength=len(counts))[inv] == 1
+        return np.bincount(inv)[inv] == 1
+    angle = np.arange(len(keys)) % period
+    differs = angle != angle[first[inv]]
+    return np.bincount(inv[differs], minlength=len(first))[inv] == 0
 
 
 def choose_anchor(data, cell, period=None, steady=True):
@@ -238,17 +240,18 @@ def choose_anchor(data, cell, period=None, steady=True):
     else:
         framed, shift = repeats(data, period), 0
     best, best_base = None, len(data) + 1
+    keys = np.zeros(len(data), np.uint64)
     for k in range(1, ANCHOR_MAX + 1):
-        windows = np.lib.stride_tricks.sliding_window_view(data, k)
-        keys = np.zeros(len(windows), np.uint64)
-        for j in range(k):
-            keys = keys << np.uint64(8) | windows[:, j].astype(np.uint64)
-        starts = np.arange(k - 1, max(limit - k + 1, k - 1))
+        stop = min(limit, best_base - 1) - k + 1
+        if stop <= k - 1:
+            break
+        keys = (keys[: len(data) - k + 1] << np.uint64(8)) | data[k - 1 :]
+        starts = np.arange(k - 1, stop)
         clear = noisy[np.minimum(starts + k + blind, len(data))] == noisy[starts]
         starts = starts[
             _one_angle(keys, period)[starts] & framed[starts + k * shift] & clear
         ]
-        for s in starts[starts + k < best_base]:
+        for s in starts:
             if _matcher_idle(data, s, k):
                 best, best_base = data[s : s + k].copy(), int(s + k)
                 break
@@ -499,8 +502,7 @@ def _runs(arr, breaks, hidden):
     lo, hi = np.where(timed, arr.lo, 0.0), np.where(timed, arr.hi, 0.0)
     use = timed & np.roll(timed, 1) & ~breaks
     use[0] = False
-    edges = np.flatnonzero(np.diff(np.concatenate(([0], use.astype(np.int8), [0]))))
-    start, stop = edges[::2] - 1, edges[1::2] - 1
+    start, stop = mask_runs(use[1:])
     cum = np.concatenate(([0.0], np.cumsum(np.where(use, hidden, 0.0))))
     cells = CELLS * (stop - start) + cum[stop + 1] - cum[start + 1]
     step = (lo[stop] + hi[stop] - lo[start] - hi[start]) / 2
@@ -714,9 +716,9 @@ def merge_tb(  # pylint: disable=too-many-arguments,too-many-locals
     """Syncs of a BITS pass from TB (and TS for long syncs), TB[0] at ``data[base]``.
 
     ``ts`` is ``(count, iterations)`` from :func:`ts_syncs`, covering TB
-    bytes before ``ts_end``; past it a sync's length is unbounded above. With
-    the ``revolution`` in bytes, TB bytes are timed at their nearest turn inside
-    the BITS bytes (:func:`~nybulah.turns.turns`). TS measures the boundaries TB cannot, and a
+    bytes before ``ts_end``. Later syncs have no upper length bound. Given a
+    ``revolution`` length in bytes, each TB byte takes its timing from the nearest
+    turn inside BITS (:func:`~nybulah.turns.turns`). TS measures boundaries TB cannot, and a
     TS sync TB's wait there cannot hold marks the TB pass as slipped around it.
     """
     data, latched, evidence = placement_evidence(data)

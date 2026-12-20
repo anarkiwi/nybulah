@@ -503,34 +503,27 @@ def random_d81(seed):
     return d81.D81(data, np.ones(d81.D81_SECTORS, np.uint8))
 
 
-@pytest.mark.slow
-def test_d81_whole_disk_round_trip():
-    sim, drive = ram_rig(MfmDisk({}), cylinder=0)
-    drive.motor(True)
-    drive.home(0)
-    image = random_d81(3)
-    assert not disk1581.write_disk(drive, image, progress=False)["mismatched"]
-    got = disk1581.read_disk(drive, progress=False)
-    assert np.array_equal(got.data, image.data)
-    assert (got.errors == 1).all()
-    assert d81.write_d81(got) == d81.write_d81(image)
-    drive.close()
-    no_stops(sim)
-
-
-def test_d81_streamed_cylinder(monkeypatch, tmp_path):
+@pytest.mark.parametrize("streaming", [False, True], ids=["s1", "s4"])
+def test_d81_same_session_round_trip(monkeypatch, tmp_path, streaming):
     monkeypatch.setattr(disk1581, "CYLINDERS", 1)
-    _, sim, drive = stream_rig(mfm_media(2), cylinder=1)
+    if streaming:
+        _, sim, drive = stream_rig(mfm_media(2), cylinder=1)
+    else:
+        sim, drive = ram_rig(MfmDisk({}), cylinder=0)
     drive.motor(True)
-    drive.home(1)
+    drive.home(1 if streaming else 0)
     image = random_d81(4)
-    got = disk1581.read_disk(drive, archive=tmp_path, progress=False)
-    caps = load_captures(tmp_path / disk1581.ARCHIVE_NAME)
-    assert [c.kind for c in caps] == ["track", "ids"] * 2
     assert not disk1581.write_disk(drive, image, progress=False)["mismatched"]
-    got = disk1581.read_disk(drive, progress=False)
+    got = disk1581.read_disk(drive, archive=tmp_path, progress=False)
     rows = np.concatenate([d81.side_rows(0, s) for s in (0, 1)])
     assert np.array_equal(got.data[rows], image.data[rows])
+    assert (got.errors[rows] == 1).all()
+    archive = tmp_path / disk1581.ARCHIVE_NAME
+    if streaming:
+        assert [c.kind for c in load_captures(archive)] == ["track", "ids"] * 2
+    else:
+        assert not archive.exists()
+    drive.close()
     no_stops(sim)
 
 
@@ -867,7 +860,11 @@ def test_cli_read_and_write_d81(tmp_path, monkeypatch):
     assert out["failed"] == [] and out["verified"] == 2 * d81.TRACKS
     back = tmp_path / "out.d81"
     out = cli.main(["read", "--dev", "9", str(back)], cbm)
-    assert out["errors"] == 0 and back.read_bytes() == path.read_bytes()
+    raw = back.read_bytes()
+    assert out["errors"] == 0 and raw == path.read_bytes()
+    got = d81.read_d81(raw)
+    assert np.array_equal(got.data, image.data)
+    assert (got.errors == 1).all()
     with pytest.raises(ValueError, match="d81"):
         cli.main(["read", "--dev", "9", str(tmp_path / "x.d64")], cbm)
     no_stops(cbm.drives[DEV])

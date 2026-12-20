@@ -76,9 +76,13 @@ def _follow(  # pylint: disable=too-many-arguments,too-many-locals
     neg = np.zeros(width)
     back = np.zeros((n, width), np.int64)
     for i in range(n):
-        costly = window_min(key, neg, min(rise[i], width), min(fall[i], width))
-        down = window_min(key, neg, 0, min(fall[i], width))
-        table = sparse_min(key, neg)
+        costly = window_min(key, neg, rise[i], fall[i])
+        if absorb[i].any():
+            down = window_min(key, neg, 0, fall[i])
+            table = sparse_min(key, neg)
+        else:
+            down = costly
+            table = None
         new, now = np.empty(width), np.empty(width)
         for c in range(width):
             best, tie, at = key[c], neg[c], c

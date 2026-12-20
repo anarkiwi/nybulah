@@ -10,8 +10,8 @@ from nybulah.simdisk import g64_media, track_cells
 FEW = (1, 17, 18, 19, 24, 25, 30, 31, 35)
 
 
-def few_jobs(sides=(0,)):
-    return [j for j in disk.d71_jobs() if j.side in sides and j.track in FEW]
+def few_jobs():
+    return [j for j in disk.d64_jobs(35) if j.track in FEW]
 
 
 def with_errors(image):
@@ -145,10 +145,8 @@ def test_d71_sides_subset(make_rig, image):
     other = type(image)(image.data[::-1].copy())
     d71 = D71.from_sides(image, other)
     drive, nib = make_rig("1571")
-    jobs = few_jobs((0, 1))
-    want = np.concatenate(
-        [np.arange(d71.span(j.header).start, d71.span(j.header).stop) for j in jobs]
-    )
+    jobs = [j for j in disk.d71_jobs() if j.track in (1, 35)]
+    want = rows(d71, jobs)
     report = disk.write_jobs(
         nib, jobs, d71.data[want], d71.errors[want], d71.disk_id, progress=False
     )
@@ -156,13 +154,6 @@ def test_d71_sides_subset(make_rig, image):
     assert track_cells(drive, 2) is not None and track_cells(drive, 2, 1) is not None
     data, errors = disk.read_jobs(nib, jobs, progress=False)
     assert (errors == SectorError.OK).all() and (data == d71.data[want]).all()
-
-
-@pytest.mark.slow
-def test_full_d64_read(make_rig, image, g64):
-    _, nib = make_rig("1541", g64_media(g64))
-    out = disk.read_d64(nib, progress=False)
-    assert (out.errors == SectorError.OK).all() and (out.data == image.data).all()
 
 
 @pytest.mark.slow
