@@ -110,6 +110,21 @@ def make(  # pylint: disable=too-many-arguments
     return drive
 
 
+def dos_peer(bus, model, unit, dos_rom, boot_s=2.0):
+    """A drive running its DOS ROM (``dos_rom``) with no disk, attached to ``bus`` and
+    run ``boot_s`` (with every drive already there) until DOS is idle."""
+    drive = Drive(
+        model,
+        unit=unit,
+        disk=MfmDisk({}) if model == "1581" else Disk({}),
+        rom=dos_rom,
+        rise_us=bus.drives[0].rise_us if bus.drives else 0.0,
+    )
+    bus.attach(drive)
+    bus.run_until(boot_s * bus.drives[0].hz, watch=0)
+    return drive
+
+
 def bits(named):
     """IEC bits (opencbm) of the lines a ``{name: high}`` view shows low."""
     return (

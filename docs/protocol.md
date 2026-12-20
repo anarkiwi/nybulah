@@ -650,6 +650,32 @@ port reads, writes and sites around the first lost byte of a simulated
 stream). Syncs shorter than the table go through the sensor pass:
 `syncprobe` streams a track and senses it.
 
+### ATN stop
+
+The adapter stops a stream that ends other than done (overrun, framing,
+timeout) with ATN alone, CLK released. Every drive idle in DOS on the bus
+takes that as a talker ready to send: its ATN service acknowledges, then
+waits for DATA released by every listener with no ATN check (1541 `$FF20`
+in the stock and JiffyDOS ROMs, stock 1581 `$AE58`) before timing EOI. The streaming drive
+holds DATA under ATN: a 1571's ATN acknowledge gate pulls it while ATNA is
+clear, and the shift register drives it while the drivers are out. A 1541 or
+1571 still in that wait when ATN is released holds DATA itself, through its
+own gate (ATNA set, ATN released), until it is reset: the next SRQ read sees
+`$00` bytes and the next write times out with DATA held.
+
+So DATA is released under ATN once the drive has seen it. The 1571 stream
+sends END_ATN, puts the shift register in input mode and the drivers in, and
+returns `J_ATN` bytes past its `J`'s return address (`drive/jatn.inc`), onto
+the s4 monitor's `jatn`: `atnrel` sets ATNA while ATN is held, clears it once
+ATN is released and answers once DATA is released too (the woken drives hold
+DATA until their next ATN check), bounded by the command watchdog. Every
+other `J` returns as before, its cycles unchanged. A 1581's gate is off with ATNA clear: mfmstream's `finish`
+waits for ATN and DATA released after its drivers turn in, before returning
+(its monitor has no room left below `$0782`). `test_atn_stop_leaves_dos_peers_idle`
+and `test_throttled_host_overruns_and_the_drive_stops` run the stop with a
+1541, 1571 or 1581 booted from its DOS ROM beside the streaming drive
+(`sim.dos_peer`).
+
 ### Host decoding
 
 `Stream.syncs(cell)` pairs SYNC_START/SYNC_END first in first out, adds

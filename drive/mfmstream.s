@@ -654,7 +654,11 @@ again:  dec rep
 
 done:   lda #M_END
 ; Queue A, send everything, wait until the last byte is out, input mode,
-; drivers in, CLK released, track register back; A = the end code.
+; drivers in, CLK released, then ATN and DATA released, track register back;
+; A = the end code. After END_ATN (the adapter's stop) DATA stays released
+; under ATN (ATNA clear keeps the gate off): DOS drives the ATN woke wait for
+; DATA released with no ATN check (1541 $FF20), and one still waiting when ATN
+; is released holds DATA through its own gate until reset.
 finish: pha
         jsr put
 :       lda qhead
@@ -673,6 +677,9 @@ finish: pha
         lda CIA_PB
         and #<~(PB_FSDIR | PB_CLK)
         sta CIA_PB
+:       lda CIA_PB
+        and #PB_ATN | PB_DATA_IN
+        bne :-
         lda trksave
         WDTEST
         sta WDTRK
