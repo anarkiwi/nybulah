@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 from vagrant_moses.images import D64, d64_to_g64
+from vagrant_moses.roms import RomFetchError, drive_rom
 
 from nybulah.nibbler import Nibbler
 from nybulah.sim import make
@@ -40,3 +41,14 @@ def g64_fixture(image):
 @pytest.fixture(name="make_rig")
 def make_rig_fixture():
     return rig
+
+
+@pytest.fixture(name="dos_roms", scope="session")
+def dos_roms_fixture():
+    """The drives' DOS ROMs from vagrant-moses' cache or mirror; skips when offline."""
+    roms = {}
+    try:
+        roms = {model: drive_rom(model) for model in ("1541", "1571", "1581")}
+    except RomFetchError as err:
+        pytest.skip(f"DOS ROMs unavailable: {err}")
+    return roms

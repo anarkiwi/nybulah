@@ -14,7 +14,7 @@ before moving on. Records stream as JSON lines to
 
 ## Flashing the ZoomFloppy firmware
 
-Use the [xumer build and recovery instructions](https://github.com/anarkiwi/xumer/blob/40d136f0568a9d4494dcd6d9a529d77a1f8a82b7/docs/build.md)
+Use the [xumer build and recovery instructions](https://github.com/anarkiwi/xumer/blob/cdaa89c57ca075a1ff4506a6c408b24fad95374d/docs/build.md)
 at the Git revision pinned in pyproject.toml. Install its host package,
 Git and libusb 1.0. Run `xumer udev` to inspect the rule and
 `xumer udev --install` as root to install it. Keep the known-good
@@ -62,6 +62,46 @@ to G64 with `--archive`, compare each track with the reference and remove
 the original. Write and verify on a tested blank using an expanded drive,
 recapture and compare the copy, then cold-boot it twice on a stock system.
 Keep images private and record the first protection check reached.
+
+### Rehearsal on emulated drives
+
+`nybulah.rehearse` runs the checklist above, before hardware time, on
+vagrant-moses drives running their DOS ROMs (fetched by vagrant-moses into
+its cache, never committed): a 1571 at 8, a 1581 at 9 and a 1541 at 10, the
+1571 and 1541 with the expansion RAM listed under
+[expected results](#expected-results) (`--expanded 10` leaves the 1571
+stock), on one bus behind xumer's simulated adapter
+(`nybulah.emurig`). Standard IEC follows xumer's step list on the wires
+(`xumer.emubus`); the XB and SRQ transports run nybulah's timed host programs
+(`nybulah.simx`, `nybulah.simsrq`) against the drive code. Each item drives
+the nybulah command line and prints one JSON record: `passed`, `failed` with
+the error, or `not emulatable` with the reason.
+
+```sh
+python -m nybulah.rehearse --workdir scratch/rehearsal            # every item
+python -m nybulah.rehearse --workdir scratch/rehearsal monitor-10 d64
+NYBULAH_REHEARSAL=1 python -m pytest tests/test_rehearse.py -m rehearsal
+```
+
+Items: `format-10`, `format-8`, `format-9` (DOS `N` through `bus command`),
+`bus` (`reset`, `wait`, `identify`), `hwcheck-8/9/10`, `streamprobe-8`,
+`syncprobe-8`, `streamprobe-9`, `monitor-8/9/10` (start, R/W/J/Q, the 1571
+clock switch both ways), `chunk13` (no memory-read is sent with a count of
+13) and `d64`, `d71`, `d81` (read a known disk, write a random image to a
+blank one, re-read, compare data and error tables).
+
+Differences from the hardware run:
+
+- vagrant-moses times a host program against the first drive of its bus,
+  and a drive that does not lead it misses host edges. Each item therefore
+  runs on a bus led by the drive it times, so `hwcheck` runs once per device.
+  A new leader means a new bus: the drives start cold with their disks, and
+  a 1541 or 1571 keeps its head, stepper phase and DOS track (`$22`).
+- The emulated 1581 leaves DOS a few seconds after `N` reports `00` and
+  holds DATA, so `format-9` is not emulatable; the next rig starts it cold.
+- The emulated 1571 never shows byte ready on VIA1 PA7, so `U0>M1` hangs
+  DOS 3.0; the 1571 is formatted single-sided and the D71 items use
+  images placed on the emulated disk.
 
 ## Bus sessions
 
@@ -270,8 +310,15 @@ held bus alone) and closes the adapter. Allow time for the longest transaction.
 a 1571 head to the stop ([disk.md](disk.md#dos-commands-that-move-a-1571-head-to-the-stop)):
 `N` with an ID (format), `U0` burst commands other than `U0>` utilities,
 `M-W` into the job queue (`$00-$0A`, which covers the 1541, 1571 and 1581
-queues) and commands that run drive code (`M-E`, `B-E`, `U3`-`U8`, `&`). `I`,
-`V` and directory reads are allowed; they bump only in error recovery.
+queues) and commands that run drive code (`M-E`, `B-E`, `U3`-`U8`, `&`). `I`
+and directory reads are allowed; they bump only in error recovery.
+
+It also refuses, unless `--allow-disk-write`, the commands xumer's safety
+rules mark as disk writes (`N`, `S`, `R`, `C`, `V`, `B-W`, `B-A`, `B-F`, `U2`,
+`UB`, `&` and `M-W` into the job queue); with the flag they go to xumer as
+confirmed writes, after the drive's model is known for its write-protect
+check. Formatting needs both flags:
+`nybulah bus --allow-dos-bump --allow-disk-write 'command 10 "N0:NAME,ID"'`.
 
 ## Build
 

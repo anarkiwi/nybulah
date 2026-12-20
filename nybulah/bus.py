@@ -19,6 +19,7 @@ import time
 from tqdm import tqdm
 from xumer.adapter import Adapter
 from xumer.constants import Lines
+from xumer import safety
 from xumer.errors import DeviceNotPresent, XumerError
 
 from . import ramprobe, tool
@@ -45,7 +46,9 @@ STEPS = """steps (one per argument or per --script line, # comments):
   detect                 model of every drive answering on 8-30
 
 Commands that can make DOS step a 1571 head to the stop are refused unless
---allow-dos-bump."""
+--allow-dos-bump; commands that write a disk (xumer's safety rules: N, S, R,
+C, V, B-W, B-A, B-F, U2, UB, &, M-W into the job queue) unless
+--allow-disk-write."""
 
 T_AT = 1e-3
 RESET_HOLD_S = 0.1
@@ -171,6 +174,7 @@ class Bus:  # pylint: disable=too-many-instance-attributes
 
     def __init__(self, cbm, outer_s=OUTER_S, io_s=IO_TIMEOUT_MS / 1000):
         self.cbm, self.outer_s, self.io_s = cbm, outer_s, io_s
+        self.allow_disk_write = False
         self.stop = threading.Event()
         self.hardware = isinstance(cbm, Adapter)
         self.bits = Lines.__members__ if self.hardware else LINES
@@ -473,10 +477,13 @@ class Bus:  # pylint: disable=too-many-instance-attributes
         self.ensure(dev)
         self.arm(self.io_s)
         if self.hardware:
+            if safety.disk_command(cmd):
+                tool.adapter_model(self.cbm, dev)
             iec = self.cbm.iec
             iec.listen(dev, 15, timeout=self.io_s)
+            allow = self.allow_disk_write
             try:
-                iec.write(cmd, timeout=self.io_s)
+                iec.write(cmd, allow_disk_write=allow, confirm=allow, timeout=self.io_s)
             finally:
                 iec.unlisten(timeout=self.io_s)
         else:
@@ -715,9 +722,18 @@ def steps(args):
     refused = [
         {"step": op, "dev": dev, "arg": arg.decode("latin-1"), "error": why}
         for op, dev, arg in actions
-        if op == "command" and (why := bump_risk(arg)) and not args.allow_dos_bump
+        if op == "command" and (why := refusal(arg, args))
     ]
     return actions, refused
+
+
+def refusal(cmd, args):
+    """Why a command step is refused under the run's flags, else None."""
+    if not args.allow_dos_bump and (why := bump_risk(cmd)):
+        return why
+    if not args.allow_disk_write and (rule := safety.disk_command(cmd)):
+        return f"{rule} writes the disk"
+    return None
 
 
 def add_arguments(ap):
@@ -738,6 +754,11 @@ def add_arguments(ap):
         "--allow-dos-bump",
         action="store_true",
         help="allow DOS commands that can step a 1571 head to the stop",
+    )
+    ap.add_argument(
+        "--allow-disk-write",
+        action="store_true",
+        help="allow DOS commands that write the disk (format, scratch, validate...)",
     )
     ap.add_argument(
         "--boot-seconds",
@@ -762,6 +783,7 @@ def execute(args, cbm):
             _print(rec | {"result": "refused"})
         return {"summary": {}, "ok": False, "interrupted": None, "refused": refused}
     bus = Bus(cbm, args.boot_seconds, args.command_seconds)
+    bus.allow_disk_write = args.allow_disk_write
     with _signals(bus.interrupt):
         try:
             return Script(bus, args.keep_going).run(actions, args.end_check)

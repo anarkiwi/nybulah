@@ -294,3 +294,10 @@ def test_syncprobe_refuses_other_models(monkeypatch, g64):
     monkeypatch.setattr(streamprobe, "identify_model", lambda cbm, dev: "1541")
     with pytest.raises(ValueError, match="needs a 1571"):
         cli.main(["syncprobe", "--dev", "9"], cbm)
+
+
+def test_sensor_pass_needs_expansion_ram():
+    disk = media({2: sync_track([12] * 8, 6250, seed=1)})
+    _, _, nib = rig(disk, halftrack=2, timeout_us=TIMEOUT_US, expansion=())
+    with pytest.raises(TrackError, match="expansion RAM"):
+        nib.sense_syncs(2)

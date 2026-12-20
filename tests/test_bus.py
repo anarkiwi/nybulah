@@ -4,8 +4,11 @@ import signal
 
 import numpy as np
 import pytest
+from xumer.fake import FakeBoard
+from xumer.fakedrive import FakeDrive, rom_entries
 
 from nybulah import bus, cli, ramprobe
+from nybulah.emurig import open_adapter
 from nybulah.opencbm import IEC_CLOCK, IEC_DATA, OpenCBMError
 from nybulah.simhost import DOSBus, DOSDrive
 
@@ -240,7 +243,8 @@ def test_bump_guard_refuses_before_touching_the_bus(cmd, capsys):
     out, recs = run(cbm, "reset", f'command 8 "{cmd}"', capsys=capsys)
     assert recs[0]["result"] == "refused" and recs[0]["error"]
     assert not out["ok"] and not cbm.log and cbm.now == 0
-    out, _ = run(DOSBus([DOSDrive(8)]), f'command 8 "{cmd}"', "--allow-dos-bump")
+    step = f'command 8 "{cmd}"'
+    out, _ = run(DOSBus([DOSDrive(8)]), step, "--allow-dos-bump", "--allow-disk-write")
     assert out["ok"]
 
 
@@ -622,3 +626,32 @@ def test_recover_releases_a_wedged_adapter_and_reports_a_drive_hold():
     with pytest.raises(bus.DriveUnresponsive, match="device 8: .*a drive is holding"):
         bus.recover(stuck, 8, timeout=0.2)
     assert stuck.resets == 1 + bus.RECOVERY_PULSES and not stuck.log
+
+
+def xumer_bus(dev):
+    board = FakeBoard.full()
+    drive = FakeDrive("1541")
+    board.register(dev, drive)
+    return board, drive
+
+
+@pytest.mark.parametrize("cmd", ["N0:DISK,ID", "V0", "S0:A"])
+def test_disk_writes_through_xumer_need_allow_disk_write(cmd, capsys):
+    board, drive = xumer_bus(8)
+    step = f'command 8 "{cmd}"'
+    out, recs = run(open_adapter(board), step, "--allow-dos-bump", capsys=capsys)
+    assert recs[0]["result"] == "refused" and "disk" in recs[0]["error"]
+    assert not out["ok"] and not drive.commands
+    board, drive = xumer_bus(8)
+    out, _ = run(open_adapter(board), step, "--allow-dos-bump", "--allow-disk-write")
+    assert out["ok"] and cmd.encode() in drive.commands
+
+
+def test_disk_write_after_the_power_on_status_was_read(monkeypatch):
+    monkeypatch.setattr("xumer.dos.drive_roms", rom_entries)
+    board, drive = xumer_bus(8)
+    with open_adapter(board) as adapter:
+        assert adapter.dos.status(8).code == 73
+    flags = ("--allow-dos-bump", "--allow-disk-write")
+    out, _ = run(open_adapter(board), 'command 8 "N0:DISK,ID"', *flags)
+    assert out["ok"] and b"N0:DISK,ID" in drive.commands
