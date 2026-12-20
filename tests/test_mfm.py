@@ -29,12 +29,11 @@ REFRAME = pathlib.Path(__file__).parent / "data" / "rt1581" / "reframe-1581-39.n
 CYL, SIDE = 7, 1
 
 
-def _data(seed=0, sectors=10):
-    return np.random.default_rng(seed).integers(0, 256, (sectors, 512), np.uint8)
-
-
-def _specs(seed=0, **errors):
-    return mfm.standard_layout(CYL, SIDE, _data(seed), errors.get("errors"))
+def _specs():
+    data = np.random.default_rng(0).integers(
+        0, 256, (mfm.SECTORS, mfm.SECTOR_BYTES), np.uint8
+    )
+    return mfm.standard_layout(CYL, SIDE, data)
 
 
 def test_rle_tokens():
@@ -118,7 +117,7 @@ def test_decode_ids_and_reads():
     assert list(rec["id_pos"]) == [50, 659, 1268, 1877]
     assert list(rec["error"]) == [E.OK, E.HEADER_CHECKSUM, E.OK, E.OK]
     assert rec["flags"][3] == Flag.FOREIGN and rec["flags"][2] == 0
-    payload = _data()[0]
+    payload = _specs()[0].data
     reads = [
         (CYL, 1, payload, 0),
         (CYL, 2, payload, ST_CRC),
