@@ -151,6 +151,11 @@ def entry(program, code):
         "transport": program.transport,
         "clock": list(program.clock),
         "purpose": program.purpose,
+        **(
+            {"target_mhz": 1 + CLOCK_PROGRAMS[program.name]}
+            if program.purpose == "clock"
+            else {}
+        ),
         "load": load,
         "entry": min(entries.values()),
         "entries": entries,
