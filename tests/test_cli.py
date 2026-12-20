@@ -74,14 +74,11 @@ def disk_cli(monkeypatch, model, media=None, dev=10):
     return tracked(drive)
 
 
-def test_read_and_write_commands(monkeypatch, tmp_path):
-    import numpy as np
-
+def test_read_and_write_commands(monkeypatch, tmp_path, image, g64):
     from nybulah import disk
-    from vagrant_moses.images import D64, d64_to_g64, read_d64, write_d64
+    from vagrant_moses.images import read_d64, write_d64
     from nybulah.simdisk import g64_media
 
-    image = D64(np.random.default_rng(5).integers(0, 256, (683, 256), np.uint8))
     path = tmp_path / "in.d64"
     path.write_bytes(write_d64(image))
     cbm = disk_cli(monkeypatch, "1541")
@@ -90,23 +87,21 @@ def test_read_and_write_commands(monkeypatch, tmp_path):
     out = cli.main(["write", "--dev", "10", str(path)], cbm)
     assert out["failed"] == [] and cbm.closed
     monkeypatch.setattr(disk, "d64_jobs", jobs)
-    cbm = disk_cli(monkeypatch, "1541", g64_media(d64_to_g64(image, progress=False)))
+    cbm = disk_cli(monkeypatch, "1541", g64_media(g64))
     target = tmp_path / "out.d64"
     out = cli.main(
         ["read", "--dev", "10", str(target), "--archive", str(tmp_path / "caps")], cbm
     )
     assert out["errors"] == 0
-    assert (read_d64(target.read_bytes()).data == image.data).all()
+    result = read_d64(target.read_bytes())
+    assert (result.errors == image.errors).all()
+    assert (result.data == image.data).all()
 
 
-def test_raw_write_read_and_convert_commands(monkeypatch, tmp_path):
-    import numpy as np
-
+def test_raw_write_read_and_convert_commands(monkeypatch, tmp_path, g64):
     from nybulah import rawdisk
-    from vagrant_moses.images import D64, G64, d64_to_g64, write_g64
+    from vagrant_moses.images import G64, write_g64
 
-    rng = np.random.default_rng(6)
-    g64 = d64_to_g64(D64(rng.integers(0, 256, (683, 256), np.uint8)), progress=False)
     source = tmp_path / "in.g64"
     source.write_bytes(write_g64(G64({k: g64.tracks[k] for k in (2, 4)})))
     cbm = disk_cli(monkeypatch, "1541")

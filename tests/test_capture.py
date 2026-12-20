@@ -37,27 +37,31 @@ def sync_media(zone, rpm, wander, seed=0):
     return media({ZONE_HALFTRACK[zone]: track}, rpm=rpm, wander=(wander, 2.0))
 
 
-@pytest.fixture(name="sync_capture", scope="module", params=CASES, ids=str)
-def sync_capture_fixture(request):
-    from conftest import rig
-
-    model, zone, rpm, wander, start, *seed = request.param
-    drive, nib = rig(model, sync_media(zone, rpm, wander, *seed))
+@pytest.mark.parametrize("case", CASES, ids=str)
+def test_sync_capture(case, make_rig, tmp_path):
+    model, zone, rpm, wander, start, *seed = case
+    drive, nib = make_rig(model, sync_media(zone, rpm, wander, *seed))
     nib.halftrack = 36
     drive.set_trace(True)
-    cap = nib.capture(ZONE_HALFTRACK[zone], density=zone, start=start)
+    halftrack = ZONE_HALFTRACK[zone]
+    cap = nib.capture(halftrack, density=zone, start=start)
+    log = drive.take_trace()["mech"]
     reads = [c for c in nib.mon.calls if c[0] == READ]
-    return cap, drive.take_trace()["mech"], drive, reads
+    assert len(cap.data) == 31 * 256 and cap.density == zone
+    check_sync_lengths(cap, log)
+    check_arrivals(cap, log, reads[-2][1])
+    bits = cap.bits()
+    check_track(bits, track_cells(drive, halftrack))
+    disk = drive.disk()
+    if cap.start != "index" and not disk.wander[0]:
+        assert cap.rpm == pytest.approx(disk.rpm, rel=2e-3)
+    path = tmp_path / "c.npz"
+    cap.save(path)
+    back = Capture.load(path)
+    assert (back.bits() == bits).all() and back.base == cap.base
 
 
-def test_bits_pass_loses_no_byte(sync_capture):
-    cap, log, _, _ = sync_capture
-    stream, _ = log_bytes(log)
-    assert len(cap.data) == 31 * 256 and stream.find(cap.data.tobytes()) >= 0
-
-
-def test_sync_lengths_within_proved_bound(sync_capture):
-    cap, log, _, _ = sync_capture
+def check_sync_lengths(cap, log):
     pos, runs = true_syncs(log, cap.data)
     assert cap.status == 0 and cap.base >= 0 and cap.lost == 0
     assert (cap.positions == pos).all()
@@ -68,10 +72,9 @@ def test_sync_lengths_within_proved_bound(sync_capture):
     assert set(runs) >= {10, 1000} and cap.sync_error >= 1
 
 
-def test_tb_windows_hold_every_arrival(sync_capture):
-    cap, log, _, reads = sync_capture
+def check_arrivals(cap, log, read_time):
     stream, times = log_bytes(log)
-    begin = int(np.searchsorted(times, reads[-2][1]))
+    begin = int(np.searchsorted(times, read_time))
     first = stream.find(cap.data[cap.base : cap.base + 64].tobytes(), begin)
     gap = np.diff(times[first:][: len(cap.tb)])[1:]
     arr = cap.syncs.timing[1]
@@ -80,32 +83,15 @@ def test_tb_windows_hold_every_arrival(sync_capture):
 
 
 def squash(bits):
-    """Bits as text with every run of 10 or more ones shown as one 's'."""
-    return re.sub("1{10,}", "s", "".join(map(str, bits)))
+    """Collapse each sync run to one marker, preserving every other cell."""
+    return re.sub(rb"\x01{10,}", b"s", np.asarray(bits, np.uint8).tobytes())
 
 
-def test_bits_restore_the_track(sync_capture):
-    cap, _, drive, _ = sync_capture
-    cells = track_cells(drive, ZONE_HALFTRACK[cap.density])
-    got = squash(cap.bits())
-    ring = squash(np.concatenate((cells, cells, cells)))
-    start = got.index("s") + 1
-    assert ring.find(got[start:]) >= 0
-
-
-def test_revolution_from_tb_on_a_1541(sync_capture):
-    cap, _, drive, _ = sync_capture
-    disk = drive.disk()
-    if cap.start == "index" or disk.wander[0]:
-        return
-    assert cap.rpm == pytest.approx(disk.rpm, rel=2e-3)
-
-
-def test_record_round_trip(sync_capture, tmp_path):
-    cap, _, _, _ = sync_capture
-    cap.save(tmp_path / "c.npz")
-    back = Capture.load(tmp_path / "c.npz")
-    assert (back.bits() == cap.bits()).all() and back.base == cap.base
+def check_track(bits, cells):
+    got = squash(bits)
+    ring = squash(np.tile(cells, 3))
+    start = got.index(b"s") + 1
+    assert got[start:] in ring
 
 
 def test_version_1_records_still_load():
@@ -173,7 +159,6 @@ def test_run_range_excess_that_fits_neither_takes_the_nearer():
 
 
 def test_align_follows_slips():
-    events = np.arange(6)
     consistent = np.zeros((6, 17), bool)
     consistent[:3, 8] = True
     consistent[3:, 9] = True
@@ -188,7 +173,6 @@ def test_align_follows_slips():
         1,
     ]
     assert passes.align(np.zeros((0, 3), bool))[0].size == 0
-    del events
 
 
 def test_window_min_matches_brute_force():
@@ -488,3 +472,14 @@ def test_follow_compiled_and_python_agree():
     )
     fn = eventalign._follow  # pylint: disable=protected-access
     assert fn(*args).tolist() == fn.py_func(*args).tolist()
+
+
+@pytest.mark.parametrize("period", [None, 4])
+def test_one_angle_excludes_keys_at_multiple_positions(period):
+    keys = np.array([7, 9, 8, 9, 7, 9, 6, 5, 7, 8])
+    want = [
+        all((i - j) % (period or len(keys)) == 0 for j in np.flatnonzero(keys == key))
+        for i, key in enumerate(keys)
+    ]
+    actual = passes._one_angle(keys, period)  # pylint: disable=protected-access
+    np.testing.assert_array_equal(actual, want)

@@ -14,6 +14,7 @@ from tqdm import tqdm
 from xumer.adapter import Adapter
 
 from . import tool
+from .spans import runs
 
 BASE_RAM = 0x0800
 
@@ -60,10 +61,7 @@ def marker(i, avoid):
 
 
 def _runs(starts, flag, block):
-    edges = np.flatnonzero(np.diff(np.concatenate(([0], flag.astype(np.int8), [0]))))
-    return [
-        [int(starts[a]), int(starts[b - 1]) + block] for a, b in edges.reshape(-1, 2)
-    ]
+    return [[int(starts[a]), int(starts[b - 1]) + block] for a, b in zip(*runs(flag))]
 
 
 def _exchange(cbm, dev, probes, bases):

@@ -1,3 +1,5 @@
+import itertools
+
 import numpy as np
 from vagrant_moses.images.gcr import encode, to_bits
 
@@ -50,12 +52,27 @@ def test_absorbable_counts_the_run_and_the_interrupted_byte():
     assert not unstable.absorbable(data[:0], latched[:0])[0].size
 
 
-def test_smooth_compiled_and_python_agree():
-    bits = to_bits(gcr_with_noise(100, 20)[:200]).astype(np.int64)
+def test_smooth_matches_all_hidden_paths():
+    bits = np.array([1, 0, 0, 0, 1])
     ctx = unstable.contexts(bits)
     gcr = np.array([1.0, 0.6, 0.4, 0.5])
-    args = (bits, ctx, gcr, 0.3, np.array([0.01, 0.02]))
+    noise = 0.3
+    switch = np.array([0.01, 0.02])
+    transition = np.array([[1 - switch[0], switch[0]], [switch[1], 1 - switch[1]]])
+    paths = np.array(list(itertools.product((0, 1), repeat=len(bits))))
+    ones = np.where(paths, noise, gcr[ctx])
+    previous = np.pad(paths[:, :-1], ((0, 0), (1, 0)))
+    mass = (transition[previous, paths] * np.where(bits, ones, 1 - ones)).prod(axis=1)
+    source = paths[:, :-1]
+    changed = source != paths[:, 1:]
+    rates = [
+        (mass @ ((source == state) & changed).sum(axis=1))
+        / (mass @ (source == state).sum(axis=1))
+        for state in (0, 1)
+    ]
     smooth = unstable._smooth  # pylint: disable=protected-access
-    fast, slow = smooth(*args), smooth.py_func(*args)
-    for a, b in zip(fast, slow):
-        assert np.allclose(a, b)
+    for implementation in (smooth, smooth.py_func):
+        post, rate, likelihood = implementation(bits, ctx, gcr, noise, switch)
+        np.testing.assert_allclose(post, mass @ paths / mass.sum())
+        np.testing.assert_allclose(rate, rates)
+        np.testing.assert_allclose(likelihood, np.log(mass.sum()))

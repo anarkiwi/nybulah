@@ -42,6 +42,8 @@ from vagrant_moses.images.mfm import (
 from vagrant_moses.images.mfmcap import ST_CRC
 from vagrant_moses.images.sector import SectorError
 
+from ..spans import runs
+
 ST_BUSY, ST_DRQ, ST_LOST, ST_RNF, ST_DELETED = 1, 2, 4, 16, 32
 
 
@@ -308,12 +310,6 @@ def _mode_rows(rows):
     """Per column, the most common value among the rows (first on ties)."""
     counts = (rows[:, None, :] == rows[None, :, :]).sum(axis=1)
     return rows[np.argmax(counts, axis=0), np.arange(rows.shape[1])]
-
-
-def runs(mask):
-    """``(start, end)`` of the runs of True in a boolean array."""
-    edges = np.diff(np.concatenate(([0], np.asarray(mask, np.int8), [0])))
-    return np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)
 
 
 AGREE_DTYPE = np.dtype(
