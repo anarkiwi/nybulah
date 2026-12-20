@@ -78,7 +78,7 @@ def sim_drive():
 
     from nybulah import simsrq
     from nybulah.link import WATCHDOG_IDLE_S
-    from nybulah.monitor import Monitor
+    from nybulah.monitor import open_session as Monitor
 
     blank = bytes(80 * 2 * mfm.SECTORS * mfm.SECTOR_BYTES)
     cbm = simsrq.make(
@@ -108,9 +108,12 @@ def main():
     if args.sim:
         report = run(sim_drive(), args.sequences, args.revolutions)
     else:
-        from nybulah.opencbm import OpenCBM  # pylint: disable=import-outside-toplevel
+        from xumer.adapter import Adapter  # pylint: disable=import-outside-toplevel
 
-        with OpenCBM() as cbm, r1581.session(cbm, args.dev, args.transport) as drive:
+        with (
+            Adapter.open(raw=True) as cbm,
+            r1581.session(cbm, args.dev, args.transport) as drive,
+        ):
             report = run(drive, args.sequences, args.revolutions)
     if args.save:
         with open(args.save, "w", encoding="utf-8") as f:

@@ -9,10 +9,11 @@ import time
 
 import numpy as np
 from tqdm import tqdm
+from xumer.errors import XumerError
 
-from . import tool
+from . import ramprobe, tool
 from .link import WATCHDOG_IDLE_S, WATCHDOG_S
-from .monitor import Monitor, code_suffix, drivecode, protocols
+from .monitor import open_session as Monitor, code_suffix, drivecode, protocols
 from .stream import Stream
 
 CIAPROBE = 0x0300
@@ -32,7 +33,7 @@ def run(cbm, dev, addr, size, reps, protocol="s1", pattern=None, fast=False):
     """Benchmark M-R and the monitor's read/write; verify the round trip."""
     out = {"dev": dev, "addr": addr, "size": size, "protocol": protocol, "fast": fast}
     mr = min(size, 1024)
-    out["mr"] = _rate(lambda: cbm.download(dev, addr, mr), mr, 1, "M-R")
+    out["mr"] = _rate(lambda: ramprobe.read_ram(cbm, dev, addr, mr), mr, 1, "M-R")
     pattern = os.urandom(size) if pattern is None else bytes(pattern[:size])
     with Monitor(cbm, dev, protocol) as mon:
         if fast:
@@ -43,7 +44,7 @@ def run(cbm, dev, addr, size, reps, protocol="s1", pattern=None, fast=False):
             lambda: got.append(mon.read(addr, size)), size, reps, "read"
         )
         want = np.frombuffer(pattern, np.uint8)
-        out["rejects"] = getattr(mon.link, "rejects", 0)
+        out["rejects"] = getattr(mon, "rejects", 0)
         out["errors"] = sum(
             int(np.count_nonzero(np.frombuffer(g, np.uint8) != want)) for g in got
         )
@@ -95,18 +96,24 @@ def sweep(mon, addr, sizes=SWEEP_SIZES, reps=10, clock=time.perf_counter):
 def add_arguments(ap):
     """Command line options."""
     ap.add_argument("--dev", type=int, default=8)
-    ap.add_argument("--addr", type=functools.partial(int, base=0), default=0x8000)
-    ap.add_argument("--size", type=int, default=0x2000)
+    ap.add_argument("--addr", type=functools.partial(int, base=0))
+    ap.add_argument("--size", type=int)
     ap.add_argument("--reps", type=int, default=3)
-    ap.add_argument("--protocol", choices=protocols(), default="s1")
+    ap.add_argument("--protocol", choices=protocols(), default=None)
     ap.add_argument("--fast", action="store_true", help="1571 at 2 MHz (s3, s4)")
 
 
 def execute(args, cbm):
     """Benchmark and print the rates as JSON."""
-    out = run(
-        cbm, args.dev, args.addr, args.size, args.reps, args.protocol, fast=args.fast
-    )
+    model = ramprobe.identify_model(cbm, args.dev)
+    lo, hi = {
+        "1541": (0x8000, 0xA000),
+        "1571": (0x6000, 0x8000),
+        "1581": ramprobe.CACHE_1581,
+    }[model]
+    addr = lo if args.addr is None else args.addr
+    size = hi - lo if args.size is None else args.size
+    out = run(cbm, args.dev, addr, size, args.reps, args.protocol, fast=args.fast)
     print(json.dumps(out, indent=1))
     return out
 
@@ -149,7 +156,7 @@ SDRGAP_REPLIES = {M_END: "done", M_END_ATN: "atn", ST_NOGO: "nogo"}
 def sdr_gap(
     mon, gap_ms, reps=10, kinds=("meta", "plain"), icr_clear=False, rearm=False
 ):
-    """Lone bytes gap_ms apart through the shift register, the host in the firmware v12
+    """Lone bytes gap_ms apart through the shift register, the host in the xumer
     stream receive (drive/sdrgap.s): per byte, whether the adapter framed it and whether
     the drive's ICR says the shifter sent it.
 
@@ -165,12 +172,11 @@ def sdr_gap(
     entries = sdr_entries(units, reps, kinds, flags)
     mon.write(SDRGAP, code)
     mon.write(SDRGAP + code.index(SDRGAP_TAG) + len(SDRGAP_TAG), sdr_table(entries))
-    mon.transact(b"J" + struct.pack("<H", SDRGAP))
     t0 = time.perf_counter()
-    raw = mon.cbm.srq2_stream(64 * -(-(4 * len(entries) + 8) // 64))
+    raw, reply = mon.capture(
+        SDRGAP, len(entries) + 2, units * SDRGAP_UNIT_US * len(entries) / 1e6
+    )
     elapsed = time.perf_counter() - t0
-    reply = tuple(int(v) for v in mon.link.response(3))
-    mon.touch()
     in_step = reply[0] in SDRGAP_REPLIES
     rows = sdr_log(_sdr_fetch(mon, in_step, log_at, reply[1], len(entries) + 2), model)
     stream = Stream.parse(raw)
@@ -187,7 +193,7 @@ def sdr_gap(
         "drive": SDRGAP_REPLIES.get(reply[0], "lost"),
         "in_step": in_step,
         "elapsed_s": round(elapsed, 6),
-        "raw_bytes": len(raw),
+        "raw_bytes": len(raw.raw),
         "sent": len(expected) + 1,
         "received": len(received),
         "first_lost": first_lost,
@@ -235,12 +241,12 @@ def sdr_mark(received, expected, rows):
 def sdr_dos_read(mon, addr, size, period_s, idle_s):
     """Drive memory over DOS M-R once the drive is back in DOS (its monitor's command
     wait and idle window have run out), tried every period_s; the bytes or b""."""
-    download = getattr(mon.cbm, "download", None)
+    download = getattr(getattr(mon.cbm, "dos", None), "read_memory", None)
     tries = int(-(-(period_s + idle_s) // period_s)) + 1
     for _ in tqdm(range(tries), desc="drive log", unit="try", leave=False):
         try:
             return bytes(download(mon.dev, addr, size)) if download else b""
-        except (IOError, ValueError):
+        except (IOError, ValueError, XumerError):
             time.sleep(period_s)
     return b""
 

@@ -11,7 +11,7 @@ from vagrant_moses.images.g64 import write_g64
 
 from . import disk, disk1581, r1581, rawdisk
 from .formats.image import load as load_image
-from .monitor import Monitor, protocols, resolve, supported
+from .monitor import open_session as Monitor, protocols, resolve, supported
 from .nibbler import Nibbler, TrackError
 from .ramprobe import identify_model
 
@@ -24,7 +24,7 @@ NEEDS = {".d71": "1571", ".d81": "1581", ".g71": "1571"}
 def _common(ap):
     ap.add_argument("image", type=pathlib.Path)
     ap.add_argument("--dev", type=int, default=8)
-    ap.add_argument("--transport", choices=protocols() or ("s1",), default="s1")
+    ap.add_argument("--transport", choices=protocols(), default=None)
     ap.add_argument("--retries", type=int, default=2)
     ap.add_argument("--archive", type=pathlib.Path, help="save every capture here")
     ap.add_argument(

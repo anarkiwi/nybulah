@@ -2,9 +2,9 @@
 
 import numpy as np
 import pytest
+from xumer.stream import encode
 
 from nybulah import mfmstream as ms
-from nybulah.stream import ESC
 
 
 def stamp(us_epoch, elapsed, phase=None):
@@ -24,13 +24,7 @@ def pack(payload):
 
 
 def frame(data=b"", meta=()):
-    """Adapter output: data bytes then metadata (ESC m), then ESC done."""
-    out = bytearray()
-    for b in data:
-        out += bytes([ESC, ESC]) if b == ESC else bytes([b])
-    for m in meta:
-        out += bytes([ESC, m])
-    return bytes(out + bytes([ESC, 0x80]))
+    return encode([*data, *meta], [False] * len(data) + [True] * len(meta), "done")
 
 
 def test_stamp_rules():
@@ -81,7 +75,7 @@ def test_chunks_round_trip(n):
 
 
 def test_parse_commands_and_index():
-    data = bytes([0x4E] * 5 + [ESC] + [1, 2, 3])
+    data = bytes([0x4E] * 5 + [0] + [1, 2, 3])
     rec1 = stamp(0, 100) + stamp(0, 300) + bytes([0x00, 0, 6, 0])
     rec2 = stamp(0, 400) + stamp(0, 500) + bytes([0x10, 1, 3, 0])
     meta = [ms.M_START, ms.M_KEEP, ms.M_INDEX, *pack(stamp(0, 50))]
@@ -114,7 +108,7 @@ def test_parse_commands_and_index():
     + [((0x00, 0, 0), "reply $00 is no end code"), ((0x40, 1, 0), "done")],
 )
 def test_diagnosis_names_the_reply(reply, drive):
-    raw = bytes([ESC, ms.M_START, 0x4E, ESC, 0x8C])
+    raw = encode([ms.M_START, 0x4E], [True, False], "timeout")
     got = ms.MfmStream.parse(raw, reply=reply)
     diag = got.diagnosis()
     assert diag["drive"] == drive and diag["codes"] == {"start": 1}

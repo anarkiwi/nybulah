@@ -12,6 +12,57 @@ status channel with the readiness waits of [bus sessions](#bus-sessions)
 before moving on. Records stream as JSON lines to
 `artifacts/hwcheck-<timestamp>.jsonl`; the last line is the summary.
 
+## Flashing the ZoomFloppy firmware
+
+Use the [xumer build and recovery instructions](https://github.com/anarkiwi/xumer/blob/40d136f0568a9d4494dcd6d9a529d77a1f8a82b7/docs/build.md)
+at the Git revision pinned in pyproject.toml. Install its host package,
+Git and libusb 1.0. Run `xumer udev` to inspect the rule and
+`xumer udev --install` as root to install it. Keep the known-good
+firmware and DFU recovery procedure available. Use matching minimal and
+full images and perform the verification stages in order. The full image
+is installed with `xumer flash artifacts/firmware/full.hex`.
+
+## Xumer validation checklist
+
+Pending physical verification. The device numbers below assume a 1571 at
+8, a 1581 at 9 and a 1541 at 10. Check the mapping before any write.
+Keep the xumer JSONL and USB recordings, the manifest and the nybulah
+logs under `artifacts/`. Record both commit IDs, firmware build ID, drive
+ROMs, RAM expansions, disk IDs and results here.
+
+After stages 0–2 pass on the same build, regenerate the export. Clock
+programs now declare `target_mhz` in addition to their supported clocks.
+
+```sh
+nybulah drivecode --out artifacts/dc
+xumer verify --stage 3 --hex artifacts/firmware/full.hex --drives 8,9,10 --drive-code artifacts/dc
+nybulah bus reset "wait 8 9 10" "identify 8 9 10"
+nybulah hwcheck --devs 8 9 10 --fast --disk
+nybulah streamprobe --dev 8 --save artifacts/1571.npz
+nybulah syncprobe --dev 8 --save artifacts/sync.npz
+nybulah streamprobe --dev 9 --save artifacts/1581.npz
+```
+
+Each CLI invocation opens a new session. If a drive has an unrecognized
+ROM and its power-up banner has already been read, wait until all drives
+are idle and run `nybulah bus reset` immediately before the next command.
+This resets every drive on the bus and makes the DOS 73 banner available
+for identification. Repeat before each separate command on such drives.
+
+Check monitor startup, R/W/J/Q, idle watchdog recovery and the 1571
+clock switch both ways. Run the RAM, homing and capture checks below.
+Use known DOS media for D64, D71 and D81 reads. For each format write
+only to expendable media, re-read and compare data and error tables.
+Retain the older monitors until all three models pass.
+
+For [the Vorpal test](https://github.com/anarkiwi/nybulah/issues/69),
+verify the exact title and release against a preservation reference.
+Boot the unprotected control first. Capture the write-protected original
+to G64 with `--archive`, compare each track with the reference and remove
+the original. Write and verify on a tested blank using an expanded drive,
+recapture and compare the copy, then cold-boot it twice on a stock system.
+Keep images private and record the first protection check reached.
+
 ## Bus sessions
 
 All multi-step hardware work goes through `nybulah bus` or one nybulah
@@ -88,10 +139,8 @@ The tool watches the bus settle instead of guessing how long a boot takes.
   `XUM1541_IO_TIMEOUT_MS`, 30 s; validating a full disk can take longer); the
   status after `UJ` or `U:` the outer limit. Only a drive past those bounds is
   given up on.
-- **Pairing.** Status reads (`cbm_device_status`: TALK 15, read, UNTALK) and
-  commands (`cbm_exec_command`: LISTEN 15, write, UNLISTEN) are paired inside
-  libopencbm; `dir` pairs OPEN with CLOSE and TALK with UNTALK in `finally`
-  blocks.
+- **Pairing.** Xumer handles the DOS channels. A raw command pairs LISTEN
+  with UNLISTEN before reading the status.
 
 ### Outer limit
 
@@ -201,32 +250,9 @@ derived boot bound, what was seen, that a drive is holding the bus and needs a
 power cycle, and that nothing was sent. No drive entry is marked failed for
 it, and `hwcheck`'s recovery does not reset again.
 
-The xum1541 firmware (v13 and later) answers both reset requests on its control
-endpoint. `cbm_reset` (`XUM1541_RESET`) releases ATN, CLK, DATA and SRQ at
-once and leaves the RESET pulse to the command loop. `cbm_adapter_reset`
-(`XUM1541_ADAPTER_RESET`) always releases those lines and aborts the transfer
-in progress; its command loop then reinitialises the port (`board_init_iec`,
-`iec_init`) and the host library waits for that, clears the endpoint stalls
-and restores the I/O timeout. Its bus flag only adds the same RESET as
-`cbm_reset` (`iec_reset`: a RESET pulse, then `wait_for_free_bus`). The line
-state alone after a RESET cannot tell the adapter from a drive: the first poll
-is answered only after `iec_reset` returns, and a drive that keeps or retakes
-CLK and DATA reads the same as a wedged adapter.
-
-So `reset` (and `recover`) do not guess. Lines still held at the outer limit,
-or a RESET request that fails, run `adapterreset`: `cbm_adapter_reset(fd, 0)`
-(`OpenCBM.adapter_reset`), then one poll. The adapter has provably released
-its lines, so CLK or DATA free blames the adapter and CLK or DATA low is a
-drive's. It then pulses RESET and settles within a new outer limit; a drive
-still holding gets one more pulse and limit (`RECOVERY_PULSES`), and lines
-still held after that are reported as above, naming a drive. Only when the
-adapter-reset request itself fails (older library or firmware, or no answer)
-does it USB-reset the adapter instead (`USBDEVFS_RESET` on the `16d0:0504`
-usbfs node, `OpenCBM.usb_reset`); a USB reset cannot free a line a drive
-holds. The step record's `recovery` gives each reset's outcome
-(`adapter_reset`, `usb_reset`), `held_by` (`adapter` or `drive`) and the
-RESET pulses sent after the adapter reset (`pulses`). The `adapterreset` step
-does the same on request.
+On xumer, `adapterreset` resynchronizes the adapter and releases ATN,
+CLK, DATA and SRQ before pulsing RESET. If the lines stay low after
+recovery, stop and check each drive separately.
 
 A drive that does not answer once the lines are free fails its step and the
 script stops; `--keep-going` skips only that drive's later steps. A hung DOS
@@ -236,11 +262,7 @@ a power cycle.
 
 SIGINT and SIGTERM stop the session after the transaction or line wait in
 progress returns; the host then releases its lines (unless it is leaving a
-held bus alone) and closes the adapter. A transaction may run for its full
-span, and the plugin allows 3 s more to unwind (`XUM1541_RESET_MS`), so
-`docker stop` must wait longer than the longest span plus 3 s: the outer
-limit, 28.64 s, or `--command-seconds` (30 s) if longer, so
-`docker run --stop-timeout 34` with the defaults.
+held bus alone) and closes the adapter. Allow time for the longest transaction.
 
 ### Head safety
 
@@ -257,6 +279,11 @@ queues) and commands that run drive code (`M-E`, `B-E`, `U3`-`U8`, `&`). `I`,
 docker build --target runtime -t nybulah .
 mkdir -p artifacts
 ```
+
+## Legacy transport measurements
+
+The S1, S2 and per-byte X procedures below document earlier firmware.
+Use the xumer checklist above for new hardware runs.
 
 ## S1, both drives powered
 
@@ -724,9 +751,6 @@ Measured on drive 8 (1571, 2 MHz), firmware v12:
 | `streamprobe --halftrack 2 --revolutions 3` | adapter and drive `done`; 4 index edges, 7522 bytes per revolution each; 164 syncs; 21/21 sectors |
 | `read --transport s4` (D64) | 683 sectors, 0 errors, one capture per track, 25.5 s; identical to the 1541-II's RAM-path read of the same disk |
 
-Streaming needs firmware v12 or later (a 1581 stream v14: its keepalives fall
-in the gap v12 and v13 cut short) and the plugin from the same tree (branch
-`xum1541-stream`, the image's default).
 
 A stream reports every sync of 28 ones or more at any zone and DOS syncs
 always; shorter ones only when a SYNC read falls inside the pulse
@@ -735,13 +759,11 @@ always; shorter ones only when a SYNC read falls inside the pulse
 the sensor pass: on drive 8 the pattern disk's 10-ones sync at halftrack 30
 is a one-cell pulse the stream never reports and the sensor records.
 
-Flash `xum1541-ZOOMFLOPPY-v14.hex` as below (`info` must print
-`model 2 version 14`, `devinfo` firmware version 14). Then, in order, with
-drive 8 the 1571 and a formatted disk inserted:
+After xumer verification, use a formatted disk in the 1571 at device 8.
 
 1. Memory only, no head movement: the s4 benches and timing probes above
    (`bench --protocol s4 --addr 0x6000`, with and without `--fast`;
-   `xprobe.py --cia` and `--sweep`). Expect the s4 rows of the rates table below.
+   `xprobe.py --sweep --protocol s4 --base 0x6000`).
 2. Homing dry run (`homeprobe --dev 8 --transport s4 --headers`, no steps).
 3. One track, one revolution, homed through `Nibbler.home` within the dry
    run's `outward_steps` (N); the probe refuses a larger plan and never
@@ -878,20 +900,10 @@ no head movement) after a session that used the track cache RAM.
 
 ### What to run (1581 on device 9)
 
-Build the image from the local OpenCBM tree as for streaming (firmware v12 is
-already flashed; nothing changes on the adapter). Insert a 1581 disk you can afford
-to lose only for step 5.
+Use the pinned xumer build. Reserve expendable media for the write test.
 
-1. Memory only, the head does not move: the monitor transports and the 8520
-   shift register timing.
-
-   ```sh
-   docker run --rm --device=/dev/bus/usb -v "$PWD/artifacts:/data/artifacts" nybulah hwcheck --devs 9 --proto s1 --proto s3 --proto s4
-   docker run --rm --device=/dev/bus/usb -v "$PWD/tools:/tools" --entrypoint python3 nybulah /tools/xprobe.py --dev 9 --cia
-   ```
-
-   Expect `bench_*` errors 0 and the `dos_cache` step true; `--cia` `first` at 39
-   or less on both phases (the stream's 40-cycle period needs it).
+1. Run `nybulah hwcheck --devs 9 --proto s4`. Check for zero benchmark
+   errors and a successful DOS cache check.
 2. Dry run, no stepping (the motor turns, one ID is read):
 
    ```sh
@@ -940,43 +952,6 @@ to lose only for step 5.
 
    Expect `errors` 0 on a good disk, `failed` empty after the write. Each session
    ends with DOS job `$82`; after a write, use DOS on the disk only after that.
-
-## Flashing the ZoomFloppy firmware
-
-The firmware hex is built from the same OpenCBM tree as the plugin, branch
-`xum1541-stream` of the fork (v14; it also serves every older protocol).
-v13 adds an adapter reset served from the control endpoint, which aborts any
-transfer and returns the adapter to its idle state without a USB reset
-(`cbmctrl adapterreset`, `-b` also resets the drives); v14 waits the full 20 ms
-for the next streamed byte (v12 and v13 waited 3.6 ms) and its build checks the
-compiled wait against `x_timing.h`:
-
-```sh
-git clone https://github.com/anarkiwi/OpenCBM && cd OpenCBM
-git checkout xum1541-stream
-docker build -f Dockerfile.nybulah --target firmware-hex -o fw .
-docker run --rm -v "$PWD/fw:/fw" --entrypoint xum1541cfg nybulah info /fw/xum1541-ZOOMFLOPPY-v14.hex
-```
-
-The build steps the compiled timing routines (`misc/x_timing.py`) and checks
-the SRQ schedule (`misc/srq_timing_test.c`); it fails rather than produce a
-hex that misses them. `info` must print `model 2 version 14` (it exits with
-status 1 regardless). Then, with the ZoomFloppy plugged in (drives may stay
-connected), flash it; the adapter re-enumerates as a DFU bootloader during the
-update, so the container gets the whole USB tree:
-
-```sh
-docker run --rm --privileged -v /dev/bus/usb:/dev/bus/usb -v "$PWD/fw:/fw" \
-  --entrypoint xum1541cfg nybulah update /fw/xum1541-ZOOMFLOPPY-v14.hex
-docker run --rm --privileged -v /dev/bus/usb:/dev/bus/usb --entrypoint xum1541cfg nybulah devinfo
-```
-
-`devinfo` should report firmware version 14 (the image's plugin must be at
-least as new as the firmware, or it refuses it). If `update` reports no devices
-found, the adapter may already have re-enumerated as its DFU bootloader before
-the tool looked for it; run `update` again. `update` refuses a hex with the
-version already installed unless given `-f` (`xum1541cfg -f update ...`). Flashing the stock
-`xum1541/xum1541-ZOOMFLOPPY-v08.hex` from the same tree the same way reverts it.
 
 ## Expected results
 

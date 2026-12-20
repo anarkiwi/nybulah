@@ -14,7 +14,7 @@ from vagrant_moses.images.faults import FaultKind, capture_faults
 
 from nybulah.nibbler import Capture
 
-PAGE = 256
+CAPTURE_PAGE_BYTES = 256
 
 
 def ks_uniform(u):
@@ -69,11 +69,13 @@ def main(paths):
     shifts = Counter(int(r[1]["shift"]) for r in rest)
     print("  shift (bits lost):", dict(sorted(shifts.items())))
     byte = np.array([r[1]["byte"] for r in rest])
-    r, p = rayleigh((byte % PAGE) / PAGE)
-    near = np.minimum(byte % PAGE, PAGE - byte % PAGE)
+    r, p = rayleigh((byte % CAPTURE_PAGE_BYTES) / CAPTURE_PAGE_BYTES)
+    near = np.minimum(
+        byte % CAPTURE_PAGE_BYTES, CAPTURE_PAGE_BYTES - byte % CAPTURE_PAGE_BYTES
+    )
     print(
         f"page phase: resultant {r:.3f}, Rayleigh p {p:.3g}; within 4 bytes of a page edge "
-        f"{int((near <= 4).sum())} (expected {len(byte) * 9 / PAGE:.1f})"
+        f"{int((near <= 4).sum())} (expected {len(byte) * 9 / CAPTURE_PAGE_BYTES:.1f})"
     )
     d, p = ks_uniform([r[2] for r in rest])
     print(f"position within segment vs uniform: KS D {d:.3f}, p {p:.3g}")

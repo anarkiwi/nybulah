@@ -40,6 +40,16 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         self.gap = 0
         self._cut = None
 
+    @property
+    def dos(self):
+        return self
+
+    def read_memory(self, dev, addr, size, **_options):
+        return self.download(dev, addr, size)
+
+    def write_memory(self, dev, addr, data, **_options):
+        self.upload(dev, addr, data)
+
     def attach(self, dev, drive, resets_to_boot=1):
         """Add another drive on the same bus."""
         if drive not in self.bus.drives:
@@ -383,7 +393,7 @@ class DOSBus:  # pylint: disable=too-many-instance-attributes
         self.closed = True
 
     def set_timeout(self, ms):
-        """xum1541 I/O idle timeout, in 100 ms ticks."""
+        """xum1541 I/O idle timeout, in deciseconds."""
         self.timeout = -(-ms // 100) / 10 if ms else float("inf")
         return True
 

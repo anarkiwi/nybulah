@@ -1,4 +1,4 @@
-"""Streaming capture: drive/stream.s on the timed 1571 with the firmware v12 adapter model."""
+"""Streaming capture: drive/stream.s on the timed 1571 with xumer framing."""
 
 import json
 import math
@@ -6,6 +6,7 @@ import struct
 
 import numpy as np
 import pytest
+from xumer.errors import ProtocolError
 from vagrant_moses.drive import MECH_SYNC
 from vagrant_moses.images.cycle import find_cycle
 from vagrant_moses.images.gcr import bits_per_revolution
@@ -161,7 +162,7 @@ def test_capture_record_round_trips(g64, tmp_path):
     cap = nib.stream(36)
     cap.save(tmp_path / "s.npz")
     back = Capture.load(tmp_path / "s.npz")
-    assert back.version == 4 and (back.data == cap.data).all()
+    assert back.version == 5 and (back.data == cap.data).all()
     assert index_sense(back) == index_sense(cap)
     assert (back.positions == cap.positions).all() and (back.index == cap.index).all()
     assert (back.bits() == cap.bits()).all() and back.rpm is None
@@ -181,7 +182,7 @@ def test_frame_poll_window_edges(g64, which):
 
 
 def test_overrun_is_reported_and_the_drive_stops(g64):
-    """A host draining one packet per 2 ms falls behind: the bytes before the
+    """A slow host falls behind: the bytes before the
     overrun are intact, the adapter says so, ATN ends the drive's stream and the
     session goes on."""
     cbm, drive, nib = rig(g64_media(g64))
@@ -398,7 +399,6 @@ def adapter_output(items, code=fmt.A_DONE, cut=None):
         assert usb.put(float(i), b, meta) is None
     if cut is None:
         return usb.close(code)
-    usb.out.append(fmt.ESC)
     return usb.close(fmt.A_OVERRUN)
 
 
@@ -413,17 +413,18 @@ def test_framing_round_trips():
     assert (s.pos == np.cumsum(~meta)[meta]).all()
 
 
-def test_dangling_escape_takes_the_trailer():
+def test_overrun_preserves_final_zero():
     s = fmt.Stream.parse(adapter_output([(5, False), (0, False)], cut=2))
     assert s.adapter == "overrun" and s.data.tolist() == [5, 0]
 
 
 def test_truncated_and_cut_streams():
-    usb = UsbIn(64, 0.0)
+    usb = UsbIn(128, 0.0)
     codes = [usb.put(0.0, 1, False) for _ in range(70)]
     assert fmt.A_TRUNCATED in codes
     assert fmt.Stream.parse(usb.close(fmt.A_TRUNCATED)).adapter == "truncated"
-    assert fmt.Stream.parse(b"\x01\x02\x00").adapter == "cut"
+    with pytest.raises(ProtocolError):
+        fmt.Stream.parse(b"\x01\x02\x00")
 
 
 def test_sync_end_closes_the_oldest_open_sync():
@@ -510,3 +511,29 @@ def test_streamprobe_refusals(monkeypatch, g64):
     monkeypatch.setattr(streamprobe, "identify_model", lambda cbm, dev: "1541")
     with pytest.raises(ValueError, match="needs a 1571"):
         cli.main(["streamprobe", "--dev", "9"], cbm)
+
+
+@pytest.mark.parametrize("version", [3, 4])
+def test_archived_metadata_after_zero_runs(version, tmp_path):
+    raw = bytes([0, 4, 0, 0, 0, 0, 0, 8, 0x55, 0, 0, 0, 0x40, 0, 0x80])
+    cap = Capture(
+        bytes([0, 0, 0x55, 0]),
+        b"",
+        bytes([0x40, 0, 2]),
+        "1571",
+        36,
+        0,
+        2,
+        "now",
+        0,
+        version=version,
+        stream=raw,
+    )
+    path = tmp_path / "archive.npz"
+    cap.save(path)
+    got = Capture.load(path)
+    assert bytes(got.stream) == raw
+    assert got.index.tolist() == [2]
+    assert got.parsed.pos.tolist() == [0, 2, 4]
+    assert got.parsed.complete
+    assert index_sense(got) == ((None, None) if version == 3 else (0, 1))

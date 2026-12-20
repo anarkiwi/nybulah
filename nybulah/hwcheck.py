@@ -10,9 +10,11 @@ import pathlib
 import sys
 import time
 
+from xumer.adapter import Adapter
+
 from . import bench, disk, disk1581, r1581, ramprobe, tool
 from .bus import recover
-from .monitor import Monitor, supported
+from .monitor import open_session as Monitor, supported
 from .nibbler import Nibbler
 
 
@@ -92,9 +94,11 @@ def check_dev(  # pylint: disable=too-many-arguments
 ):
     """All steps for one drive; fast adds 2 MHz benches of s3/s4 on a 1571."""
     cbm = session.cbm
-    session.step("identify", dev, lambda: list(cbm.identify(dev)))
+    session.step("identify", dev, lambda: ramprobe.identify_model(cbm, dev))
     probe = session.step("ramprobe", dev, lambda: ramprobe.probe(cbm, dev))
     model = probe and probe["model"]
+    if isinstance(cbm, Adapter):
+        protos = ["s3" if model == "1541" else "s4"]
     if model == "1581":
         size = min(size, ramprobe.CACHE_1581[1] - ramprobe.CACHE_1581[0])
     base = probe and ramprobe.expansion_base(probe, size)

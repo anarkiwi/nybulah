@@ -5,7 +5,7 @@ import signal
 import numpy as np
 import pytest
 
-from nybulah import bus, cli
+from nybulah import bus, cli, ramprobe
 from nybulah.opencbm import IEC_CLOCK, IEC_DATA, OpenCBMError
 from nybulah.simhost import DOSBus, DOSDrive
 
@@ -410,7 +410,7 @@ def test_first_atn_after_reset_waits_out_a_busy_1581(capsys):
     assert out["ok"] and not cbm.aborts and not cbm.violations
     assert recs[1]["answered_s"] == pytest.approx(8.0, abs=1e-3)
     assert out["summary"]["9"]["model"] == "1581"
-    assert bus.model_of(mf1581(0), 9) == "1581"
+    assert ramprobe.identify_model(mf1581(0), 9) == "1581"
 
 
 def test_bus_held_before_the_run_blames_no_drive(capsys):

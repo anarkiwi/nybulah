@@ -1,5 +1,5 @@
 """Lone bytes through the CIA shift register after programmed idles, under the
-firmware v12 stream receive (drive/sdrgap.s on a 1571 or 1581 under s4).
+xumer stream receive (drive/sdrgap.s on a 1571 or 1581 under s4).
 
 Per gap one stream: START, the bytes, END. Prints a line per gap and a JSON report
 of what the adapter framed against what the drive's ICR says it shifted.
@@ -11,8 +11,8 @@ import json
 from tqdm import tqdm
 
 from nybulah import bench
-from nybulah.monitor import Monitor
-from nybulah.opencbm import OpenCBM
+from nybulah.monitor import open_session as Monitor
+from xumer.adapter import Adapter
 
 
 def main():
@@ -49,7 +49,7 @@ def main():
     ap.add_argument("--save", help="JSON report path")
     args = ap.parse_args()
     runs = []
-    with OpenCBM() as cbm:
+    with Adapter.open(raw=True) as cbm:
         plan = [(gap, mode) for gap in args.gaps for mode in args.modes]
         for gap, mode in tqdm(plan, desc="runs", unit="run"):
             with Monitor(cbm, args.dev, "s4") as mon:

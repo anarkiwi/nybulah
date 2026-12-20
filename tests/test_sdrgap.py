@@ -3,6 +3,7 @@
 
 import numpy as np
 import pytest
+from xumer.stream import encode
 
 from nybulah import bench, simsrq
 from nybulah.link import WATCHDOG_IDLE_S
@@ -93,9 +94,7 @@ def test_no_host_go_returns_nogo():
 
 def test_sequence_and_log_decoding():
     """Adapter framing to an ordered byte sequence; log records to rows."""
-    raw = bytes(
-        [0x00, 0x04, 0x55, 0x00, 0x14, 0x00, 0x00, 0xAA, 0x00, 0x40, 0x00, 0x80]
-    )
+    raw = encode([4, 0x55, 0x14, 0, 0xAA, 0x40], [1, 0, 1, 0, 0, 1], "done")
     seq = bench.sdr_sequence(Stream.parse(raw))
     assert seq == [
         (True, 4),
@@ -118,7 +117,11 @@ def test_dos_read_retries_until_dos_answers():
     class Cbm:
         """M-R that fails twice."""
 
-        def download(self, dev, addr, size):
+        @property
+        def dos(self):
+            return self
+
+        def read_memory(self, dev, addr, size):
             calls.append((dev, addr, size))
             if len(calls) < 3:
                 raise IOError("busy")

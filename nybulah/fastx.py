@@ -8,6 +8,7 @@ v11 1571 SRQ fast serial (drive/proto_srq.inc) with the same commands and bursts
 import struct
 
 import numpy as np
+from xumer.monitor import block_check
 
 from .link import BASE, WATCHDOG_IDLE_S, BusError, HandshakeTimeout, S1Link
 from .opencbm import IEC_CLOCK, IEC_DATA, OpenCBMError
@@ -43,14 +44,6 @@ def xsum(data):
     if not s.size:
         return 0, 0
     return int(s[-1] & 0xFF), int(((s & 0xFF).sum() + (s[-1] >> 8)) & 0xFF)
-
-
-def xbsum(received, sent=b""):
-    """Burst check: received bytes add b, sent bytes add b plus bit 3 of b (the
-    carry the drive's send loop leaves)."""
-    r = np.frombuffer(bytes(received), np.uint8).astype(np.int64)
-    t = np.frombuffer(bytes(sent), np.uint8).astype(np.int64)
-    return xsum(np.concatenate((r, t + (t >> 3 & 1))))
 
 
 class ChecksumError(BusError):
@@ -213,7 +206,7 @@ class XBLink(XLink):
     @staticmethod
     def check(cmd, received=b"", sent=b""):
         """Expected (s1, s2) over a command and its data."""
-        return xbsum(cmd + received, sent)
+        return block_check(cmd + received, sent, sent_by_xb=True)
 
     @staticmethod
     def packet(payload):

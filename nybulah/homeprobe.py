@@ -11,7 +11,7 @@ import sys
 from tqdm import tqdm
 
 from . import disk1581, r1581, tool
-from .monitor import Monitor, protocols
+from .monitor import open_session as Monitor, protocols
 from .nibbler import HOME_HALFTRACK, MAX_HALFTRACK, SENSOR_EDGE, SENSOR_WALK
 from .nibbler import Nibbler
 from .ramprobe import identify_model
@@ -78,7 +78,7 @@ def step(nib, report, max_steps):
 def add_arguments(ap):
     """Command line options."""
     ap.add_argument("--dev", type=int, default=8)
-    ap.add_argument("--transport", choices=protocols() or ("s1",), default="s1")
+    ap.add_argument("--transport", choices=protocols(), default=None)
     ap.add_argument("--headers", action="store_true", help="also read headers")
     ap.add_argument("--step", action="store_true", help="home the head")
     ap.add_argument(

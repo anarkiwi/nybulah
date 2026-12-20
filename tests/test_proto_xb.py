@@ -3,6 +3,7 @@
 import struct
 
 import pytest
+from xumer.monitor import block_check
 from xsim import (
     assert_returned,
     rand,
@@ -14,7 +15,7 @@ from xsim import (
 )
 
 from nybulah import simx
-from nybulah.fastx import XB_CHUNK, xbsum
+from nybulah.fastx import XB_CHUNK
 from nybulah.monitor import CLOCK_HZ, WATCHDOG_S
 
 MODELS = [("1541", 1.0, 0x8000), ("1571", 0.5, 0x6000)]
@@ -23,8 +24,8 @@ MODELS = [("1541", 1.0, 0x8000), ("1571", 0.5, 0x6000)]
 @pytest.mark.parametrize("n", [0, 1, 255, 256, 1000])
 def test_xbsum_matches_6502_semantics(n):
     cmd, data = rand(5, n + 1), rand(n, n)
-    assert xbsum(cmd, data) == reference_sum(cmd, data)
-    assert xbsum(cmd + data) == reference_sum(cmd + data, b"")
+    assert block_check(cmd, data, sent_by_xb=True) == reference_sum(cmd, data)
+    assert block_check(cmd + data) == reference_sum(cmd + data, b"")
 
 
 def test_bursts_align_to_addresses_and_chunks():

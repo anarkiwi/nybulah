@@ -207,9 +207,9 @@ def main():
     )
     ap.add_argument("--reps", type=int, default=3, help="Read Tracks per pad")
     args = ap.parse_args()
-    from nybulah.opencbm import OpenCBM  # pylint: disable=import-outside-toplevel
+    from xumer.adapter import Adapter  # pylint: disable=import-outside-toplevel
 
-    with OpenCBM() as cbm, r1581.session(cbm, args.dev, "s4") as drive:
+    with Adapter.open(raw=True) as cbm, r1581.session(cbm, args.dev, "s4") as drive:
         report = run(
             drive,
             args.cylinder,

@@ -1,4 +1,14 @@
-# X and SRQ transports: drive-timed IEC transfers
+# Drive-timed IEC transfers
+
+The hardware client opens xumer with raw lines enabled. It uses XB
+(`s3`) on a 1541 and SRQ (`s4`) on a 1571 or 1581. Stage 3 and nybulah
+share [xumer's monitor protocol](https://github.com/anarkiwi/xumer/blob/main/docs/spec/drivecode.md).
+Nybulah loads the same segments in memory that `nybulah drivecode`
+exports. Its session manages idle restarts and resets the drive if a
+transfer fails while DOS zero page is in use. The older transport
+descriptions document drive timing and simulation fixtures.
+
+## Per-byte X reference
 
 X moves bytes between a ZoomFloppy (xum1541 firmware v9+) and drive code in a
 1541/1571 over CLK and DATA only. Firmware v10 adds burst X (below), which the
@@ -247,7 +257,7 @@ that moves the last byte that far (`tests/test_proto_xb.py`).
 
 A truncated command burst leaves op 0, which the drive ignores. The check is
 the v9 one over command and data, except that the send loop enters each update
-with carry = bit 3 of the byte (`fastx.xbsum`); blocks are up to 8 KiB and
+with carry = bit 3 of the byte (`xumer.monitor.block_check`); blocks are up to 8 KiB and
 repeated on a mismatch. Zero page `$30-$36` is saved and restored.
 
 ### Throughput
@@ -449,22 +459,19 @@ blocks; `tools/xprobe.py --sweep --fast` measures 21.40 us per byte and
 1.08 ms per block at 2 MHz. `bench.sweep` fitted to the adapter's clock in
 co-simulation gives the drive-bound t (`test_sweep_fits_the_drive_bound_rate`).
 
-## 1571 streaming capture (firmware v12)
+## 1571 streaming capture
 
 A stream reads a track continuously for whole revolutions with no expansion
 RAM: every byte the drive latches goes out through the CIA shift register as
 it arrives and the adapter forwards it to USB with no handshake. Only a 1571
 at 2 MHz under s4 streams; `Nibbler(stream=None)` picks it when the adapter
-reports `XUM1541_CAP_STREAM`, and D64/D71 reads then use it. Firmware v12
-keeps the v9-v11 commands.
+reports `Caps.stream`, and D64/D71 reads then use it.
 
 Sources: drive `drive/stream.s` (`stream_1571.bin`, loaded at `$0300` over
 `seek_1571.bin`, the `SEEK` build of `track.s`, whose prep placed the head
 and left the WD1770 in type I status for the index),
 host `Nibbler.stream`, decoding `nybulah/stream.py`, adapter model
-`SimSRQ.srq2_stream`; adapter `srq_stream_loop`/`srq_stream8` in
-`xum1541/x.c`, plugin `opencbm_plugin_srq2_stream` (asynchronous IN
-transfers, `lib/plugin/xum1541/stream.c`). The head moves only through
+`SimSRQ.srq2_stream` behind xumer's FakeAdapter. The head moves only through
 `Nibbler.seek`, `locate` and `home`.
 
 ### Bytes on the wire
@@ -480,19 +487,13 @@ asserted a metadata byte. Metadata is never `$00`:
 | `$04` / `$08` | START / INDEX | stream start; rising index edge |
 | `$40` / `$44` / `$48` | END / END_NOINDEX / END_ATN | how the drive stopped |
 
-USB carries a data byte as itself, data `$00` as `ESC $00`, metadata m as
-`ESC m`, and ends with `ESC` and an adapter code: `$80` done (END seen), `$84`
-overrun (both IN banks full when a byte arrived), `$88` framing (a byte
-began before SRQ rose), `$8C` timeout (no SRQ fall within 20 ms; firmware v12
-and v13 waited 3.6 ms, their poll count overflowing the AVR's 16-bit int), `$90`
-truncated (requested length reached); a short packet or ZLP ends the
-transfer, with no status block. The requested length counts 64-byte units.
-On any code but done the adapter holds ATN at least 8622 us (256 bytes at
-32 us, at 285 rpm: the drive's longest interval between ATN checks), then
-until SRQ has been quiet for 1 ms, at most 50 ms; the drive sends END_ATN,
-restores the CIA (CRA, timer A latch), PA1, PA5 and clears ICR, as on every
-exit. The drive refuses with `ST_SLOW` at 1 MHz and `ST_NOGO` when the host
-never asserts CLK; `Nibbler` refuses a 1541 or older firmware.
+[Xumer framing](https://github.com/anarkiwi/xumer/blob/main/docs/spec/transports.md#framing-on-usb)
+uses 64-byte units with up to 55 payload bytes, a metadata bitmap,
+sequence number and tag. A terminal unit carries counts and status.
+`Adapter.srq_stream` validates the units with `xumer.stream.parse`.
+On a stream error the client retains the partial result and drains the
+J reply. The simulator and VICE receiver use `xumer.stream.encode`.
+Version 5 capture archives store these raw units alongside drive data.
 
 ### Drive rules
 

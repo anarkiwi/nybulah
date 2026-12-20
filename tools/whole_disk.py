@@ -9,31 +9,9 @@ import time
 
 from vagrant_moses.drive import MfmDisk
 
-from nybulah import disk1581, r1581, simsrq
-from nybulah.link import WATCHDOG_IDLE_S
-from nybulah.monitor import Monitor
-from nybulah.simdisk import place_head
+from nybulah import disk1581
+from nybulah.simmodel import stream_drive
 from nybulah.vicebench import random_d81
-
-DEV = 9
-
-
-def stream_drive(media, cylinder=0):
-    """(adapter, opened Mfm1581) on the timed 1581 behind the v12 adapter over s4."""
-    cbm = simsrq.make(
-        model="1581",
-        dev=DEV,
-        firmware=12,
-        disk=media,
-        timeout_us=WATCHDOG_IDLE_S * 1e6,
-    )
-    place_head(cbm.drive, cylinder)
-    mon = Monitor(cbm, DEV, "s4", clock=lambda: cbm.now * 1e-6)
-    mon.start()
-    drive = r1581.Mfm1581(mon, sleep=lambda s: None, spinup_s=0).open()
-    if not drive.streaming:
-        raise RuntimeError("the rig does not stream")
-    return cbm, drive
 
 
 def _phase(cbm, fn):
@@ -55,6 +33,8 @@ def round_trip(seed=3, progress=True):
         cbm, lambda: disk1581.read_disk(drive, progress=progress)
     )
     drive.close()
+    drive.mon.stop()
+    drive.mon.cbm.close()
     return {
         "byte_exact": got.data.tobytes() == image.data.tobytes(),
         "sector_errors": int((got.errors != 1).sum()),

@@ -1,4 +1,4 @@
-"""1571 sync sensor probe (s4, xum1541 firmware v12): a stream and a sensor pass of
+"""1571 sync sensor probe (s4, xumer): a stream and a sensor pass of
 one track, the sensed syncs placed on the streamed bytes; never bumps.
 
 Homes through Nibbler.home within --max-steps outward steps (homeprobe's plan).

@@ -25,11 +25,23 @@ verified.
 | Layer | Module | Role |
 |---|---|---|
 | Drive | `drive/track.s` | Step, select motor, density and side, capture or write raw bytes, time syncs |
-| Nibbler | `nybulah.nibbler` | Talks to `track.s` through any `Monitor` (s1-s4), or streams (1571, s4, firmware v12). Returns `Capture` records |
+| Nibbler | `nybulah.nibbler` | Talks to `track.s` through any `Monitor` (s1-s4), or streams (1571, s4, xumer). Returns `Capture` records |
 | Passes | `nybulah.passes` | Host model of the capture passes: sample windows, anchors, merge |
 | Disk | `nybulah.disk` | Track jobs: decodes with `vagrant_moses.images`, formats tracks, verifies |
 | Raw disk | `nybulah.rawdisk` | Raw track jobs: captures to G64, fits raw tracks to the drive, writes and verifies them |
 | Simulator | `nybulah.sim`, `simdisk`, `simhost`, `simx`, `simsrq`, `adapterprog` | vagrant-moses native drives in their DOS idle state; media and trace helpers; host and adapter stand-ins, burst transfers as host programs |
+
+### Simulating a drive through xumer
+
+`nybulah.simmodel.adapter_for(cbm)` opens a xumer adapter on a timed
+`simx` or `simsrq` drive. Use it with `nybulah.xhost.Monitor`.
+The fake IEC drive sends M-R, M-W and M-E to the emulated drive.
+The timed callbacks run the handshake, XB or SRQ bursts and SRQ capture
+against that same CPU. The simulator models the two USB banks and reports
+elapsed virtual time, partial transfers and terminal units to xumer.
+`tests/test_adapterprog.py` compares the host programs with a Python
+reference. `python -m tools.whole_disk --limit 155` exercises the 1581
+write, streamed verification and read paths on a generated D81.
 
 ## Drive routines
 
@@ -45,7 +57,7 @@ it opens a session, and restores them on close. On a 1571 it also selects
 | Buffer (31 pages) | `$8000-$9EFF` | `$6000-$7EFF` |
 | `PASS` code (1 page, holds **write**) | `$9F00` | `$7F00` |
 
-A streaming Nibbler (1571, s4, firmware v12) keeps the `SEEK` build of
+A streaming Nibbler (1571, s4, xumer) keeps the `SEEK` build of
 `track.s` at `$0300` and loads the stream code over it to stream; RAM passes
 and writes load `track_1571.bin` there first, and refuse with `TrackError`
 when its `PASS` page does not read back from expansion RAM.
