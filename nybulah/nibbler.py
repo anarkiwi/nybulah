@@ -59,7 +59,7 @@ SR_PERIOD = 40  # drive/stream.s: cycles between shift register writes
 VIA2PB, PCR2 = 0x1C00, 0x1C0C
 PA_SIDE, PA_2MHZ, ACR_T2_PULSE = 0x04, 0x20, 0x20
 PCR_SOE_MASK, PCR_SOE_OFF = 0xF1, 0x0C
-PB_MOTOR_LED, PB_PHASE = 0x0C, 0x03
+PB_MOTOR_LED, PB_PHASE, PB_DENSITY = 0x0C, 0x03, 0x60
 
 T2_HI_DELAY = 4
 
@@ -505,7 +505,7 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         self._streaming, self._overlay = streaming, None
         self.halftrack = None
         self.motor = self._sensing = False
-        self._saved = None
+        self._saved = self._pb = None
 
     @property
     def buffer(self):
@@ -557,6 +557,7 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
             self._load(self._track_code)
             self._saved = [(ZP, mon.read(ZP, ZP_SIZE))]
         self._saved.append((PCR2, mon.read(PCR2, 1)))
+        self._pb = mon.read(VIA2PB, 1)[0] & (PB_MOTOR_LED | PB_DENSITY)
         if self.model == "1571":
             pa = mon.read(VIA1PA, 1)
             slow = bytes([pa[0] & ~PA_2MHZ & 0xFF])
@@ -589,10 +590,12 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         return names
 
     def close(self):
-        """Stop the motor, leave DOS's track ($22) on the head's, restore the rest.
+        """Put the motor, LED and density bits back as open found them, leave DOS's
+        track ($22) on the head's, restore the rest.
 
-        Nothing is left to restore once the monitor lost the drive (a bus reset
-        reinitialised DOS).
+        DOS keeps its motor's state in RAM ($3E, $20) and starts the motor only for a
+        drive $3E does not name, so the motor must be as DOS left it. Nothing is left
+        to restore once the monitor lost the drive (a bus reset reinitialised DOS).
         """
         if self._saved is None:
             return
@@ -600,7 +603,7 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
             self._saved = self._overlay = self.halftrack = None
             return
         self.motor = False
-        self._prep(0, 0, (self.halftrack or 0) & 1)
+        self._prep(self._pb, 0, (self.halftrack or 0) & 1)
         if self.halftrack is not None:
             self.halftrack += self.halftrack & 1
             self.mon.write(DOS_TRACK, bytes([self.halftrack // 2]))
