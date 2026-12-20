@@ -27,7 +27,7 @@ from . import passes
 from . import stream as fmt
 from .disk import SIDE1_TRACK_BASE, Archive, TrackJob, calibrate, cells_at
 from .disk import revolution_cells, revolution_stream
-from .formats.image import from_nibbler
+from .formats.image import from_nibbler, most_synced
 from .nibbler import CELLS_PER_BYTE, MAX_HALFTRACK, TrackError
 
 SYNC_LOW_LAG = 8  # an n-one run holds SYNC low for about n - 8 cells (protocol.md)
@@ -68,6 +68,7 @@ def read_raw(nib, jobs, retries=2, archive=None, progress=True):
             caps.append(from_nibbler(cap)[1])
             if _clean(caps[-1], job.key):
                 break
+        image.tracks[job.key] = most_synced(caps)
     return image
 
 
@@ -224,16 +225,31 @@ def write_jobs(g64):
     return jobs, skipped
 
 
-def plan(track, cells0, aligned, streaming=False):
+def sync_first(data):
+    """A track's bytes rotated to start with its longest sync, so the filler of a
+    longer revolution lands in the gap before that sync; unchanged without one."""
+    bits = to_bits(data)
+    starts, lengths = runs_of_ones(bits, circular=True)
+    if starts.size == 0 or lengths[0] >= len(bits):
+        return np.asarray(data, np.uint8)
+    return to_bytes(np.roll(bits, -int(starts[np.argmax(lengths)])))
+
+
+def plan(
+    track, cells0, aligned, streaming=False, tolerance=MEASURED_TOLERANCE
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments
     """``(density, payload, fill, cells)`` of a G64 track for a drive writing
-    ``cells0`` cells per revolution at density 0, its syncs kept long enough for
-    the verifying capture (``streaming``: a stream) to report."""
+    ``cells0`` cells per revolution at density 0, within ``tolerance`` of it, its
+    syncs kept long enough for the verifying capture (``streaming``: a stream) to
+    report."""
     density = track_zone(track.speed)
     cells = cells_at(cells0, density)
-    capacity = int(cells * (1 - MEASURED_TOLERANCE) // CELLS_PER_BYTE)
+    capacity = int(cells * (1 - tolerance) // CELLS_PER_BYTE)
     if aligned:
         capacity -= capacity % 256
     payload = fit_track(track.data, capacity, sync_floor(density, streaming))
+    if not aligned:
+        payload = sync_first(payload)
     return density, payload, gap_fill(payload), cells
 
 
@@ -251,16 +267,16 @@ def _verify_capture(
 
 
 def _write_job(
-    nib, job, track, retries, archive, aligned
-):  # pylint: disable=too-many-arguments
+    nib, job, track, retries, archive, aligned, tolerance
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments
     """Attempts until verify passed, or None."""
     density, payload, fill, cells = track
     synced = runs_of_ones(to_bits(payload), circular=True)[0].size > 0
     if aligned:
-        erase = revolution_stream(b"", cells, fill=fill)
+        erase = revolution_stream(b"", cells, fill=fill, tolerance=tolerance)
         stream = bytes(payload) + bytes([fill]) * (-len(payload) % 256)
     else:
-        stream = revolution_stream(payload, cells, fill=fill)
+        stream = revolution_stream(payload, cells, fill=fill, tolerance=tolerance)
     for attempt in range(1, retries + 2):
         if aligned:
             nib.write_track(job.halftrack, erase, density, job.side)
@@ -274,11 +290,19 @@ def _write_job(
     return None
 
 
-def write_g64(  # pylint: disable=too-many-arguments
-    nib, g64, align="none", retries=2, archive=None, progress=True
+def write_g64(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    nib,
+    g64,
+    align="none",
+    retries=2,
+    archive=None,
+    progress=True,
+    tolerance=MEASURED_TOLERANCE,
 ):
     """Write every whole track of a G64/G71 at its own density and verify each by
     re-capture; ``align`` "index" (1571) writes each track's byte 0 at the index.
+    ``tolerance``: the speed change, as a fraction of the measured revolution, a
+    write must survive (smaller lets longer tracks fit).
 
     Returns per-track attempt records, the measured rpm and the skipped keys.
     """
@@ -297,12 +321,14 @@ def write_g64(  # pylint: disable=too-many-arguments
     archive = archive if isinstance(archive, Archive) else Archive(archive)
     first = jobs[0]
     cells0 = revolution_cells(nib, first.halftrack, archive, side=first.side)
-    plans = [plan(g64.tracks[j.key], cells0, aligned, nib.streaming) for j in jobs]
+    plans = [
+        plan(g64.tracks[j.key], cells0, aligned, nib.streaming, tolerance) for j in jobs
+    ]
     report = []
     for job, track in tqdm(
         list(zip(jobs, plans)), desc="write", unit="trk", disable=not progress
     ):
-        attempts = _write_job(nib, job, track, retries, archive, aligned)
+        attempts = _write_job(nib, job, track, retries, archive, aligned, tolerance)
         trimmed = len(g64.tracks[job.key].data) - len(track[1])
         report.append(
             {

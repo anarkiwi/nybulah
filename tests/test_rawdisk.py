@@ -83,6 +83,16 @@ def test_fit_protected_track_keeps_its_data():
     assert len(runs) == 4 and runs.min() >= 23 and runs.max() <= 24
 
 
+def test_sync_first():
+    data = np.concatenate(([0x55] * 9, [0xFF] * 2, [0x52] * 7, [0xFF] * 5, [0x52] * 9))
+    out = rawdisk.sync_first(data.astype(np.uint8))
+    assert out[:5].tolist() == [0xFF] * 5 and same_cycle(to_bits(out), to_bits(data))
+    plain = np.full(40, 0x55, np.uint8)
+    assert (rawdisk.sync_first(plain) == plain).all()
+    ones = np.full(40, 0xFF, np.uint8)
+    assert (rawdisk.sync_first(ones) == ones).all()
+
+
 def test_gap_fill_without_gaps():
     assert rawdisk.gap_fill(np.full(100, 0xFF, np.uint8)) == 0xFF
     assert rawdisk.gap_fill(np.full(100, 0x52, np.uint8)) == rawdisk.GAP_BYTE
@@ -207,3 +217,18 @@ def test_verify_catches_a_misaligned_write(make_rig, g64):
     image = G64({2: g64.tracks[2]})
     report = rawdisk.write_g64(nib, image, "index", retries=0, progress=False)
     assert [t["attempts"] for t in report["tracks"]] == [None]
+
+
+def test_most_synced_drops_captures_missing_a_sync(g64):
+    from vagrant_moses.images.image import Capture
+
+    from nybulah.formats.image import most_synced
+
+    bits = to_bits(g64.tracks[2].data)
+    missed = bits.copy()
+    start = rawdisk.runs_of_ones(bits, circular=True)[0][3]
+    missed[start : start + 40 : 5] = 0
+    full, short = (Capture(np.tile(b, 2), 3) for b in (bits, missed))
+    kept = most_synced([short, full, short])
+    assert len(kept) == 1 and kept[0] is full
+    assert most_synced([short])[0] is short

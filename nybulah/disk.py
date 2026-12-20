@@ -184,18 +184,20 @@ def cells_at(cells0, density):
     return cells0 * bit_rate(density) / bit_rate(0)
 
 
-def revolution_stream(payload, cells, lead=None, fill=GAP_BYTE):
+def revolution_stream(
+    payload, cells, lead=None, fill=GAP_BYTE, tolerance=MEASURED_TOLERANCE
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments
     """Bytes to write so ``payload`` covers its place on a revolution of ``cells``.
 
     ``lead`` ``fill`` bytes precede the payload (default: all the filler, so the
     payload lands last); filler after it fills the stream to whole pages
-    covering a fast revolution, ending before a slow one brings the payload
-    back.
+    covering a revolution ``tolerance`` fast, ending before one as slow brings
+    the payload back.
     """
-    capacity = int(cells * (1 - MEASURED_TOLERANCE) // 8)
+    capacity = int(cells * (1 - tolerance) // 8)
     if len(payload) > capacity:
         raise TrackError(f"{len(payload)} bytes exceed a {capacity} byte revolution")
-    cover = int(np.ceil(cells * (1 + MEASURED_TOLERANCE) / 8))
+    cover = int(np.ceil(cells * (1 + tolerance) / 8))
     total = -(-max(cover, len(payload) + (lead or 0)) // 256) * 256
     if total > NPAGES * 256:
         raise TrackError(f"{total} bytes exceed the drive RAM")

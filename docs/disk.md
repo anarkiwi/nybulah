@@ -239,8 +239,11 @@ track's.
    sync, or streamed, until a capture repeats and decodes with no sector
    error, at most `--retries` + 1 times. `--archive` keeps every capture as
    `read-*.npz`.
-3. `vagrant_moses.images.image.to_g64` keeps each track's best revolution: fewest sector
-   errors, then highest repetition. `convert caps/ disk.g64` builds the
+3. Of each track's captures only those whose revolution holds the most
+   syncs are kept (`formats.image.most_synced`): a capture can miss a sync
+   and keep its latched ones as data. `vagrant_moses.images.image.to_g64`
+   keeps the best revolution of those: fewest sector errors, then highest
+   repetition. `convert caps/ disk.g64` builds the
    same image from the archive.
 
 **Raw writing** (any raw image, through `to_g64`):
@@ -248,7 +251,13 @@ track's.
 1. `revolution_cells` measures the drive's cells per revolution on the first
    track, as for a sector write. Each track is written at its own density
    (the most common one of a per-byte speed map), with capacity
-   `cells_at(cells0, density)` less `MEASURED_TOLERANCE`.
+   `cells_at(cells0, density)` less `--tolerance` (default
+   `MEASURED_TOLERANCE`, 2%). The stream covers a revolution `--tolerance`
+   fast and must fit the 31 pages of expansion RAM, so a density 3 track holds
+   at most about 7600 bytes at 2%. Tracks mastered on a slow duplicator are
+   longer (Vorpal titles: about 1% over nominal at every density) and have
+   nothing to trim; they need a drive slowed to fit them and a smaller
+   tolerance ([vorpal.md](vorpal.md)).
 2. **Fitting.** A longer track is shortened without touching data. First its
    sync runs lose ones, longest first, down to the shortest sync the
    verifying capture is sure to report (`sync_floor`: SYNC low longer than a
@@ -258,7 +267,9 @@ track's.
    one. A track that still does not fit is refused. Halftracks and absent
    tracks are not written.
 3. The rest of the revolution is filled with the track's own gap byte, as
-   framed after its sync, from its longest gap.
+   framed after its sync, from its longest gap. Without `--align`, the track
+   is first rotated to start with its longest sync (`sync_first`), so that
+   filler, the write splice, lands in the gap before that sync.
 4. **Verifying.** Each track is re-captured and its revolution found as for a
    read. With every sync cut to `SYNC_MIN_BITS` ones, the written bytes must
    appear whole in that revolution at some rotation. A track without syncs
@@ -352,6 +363,36 @@ python tools/vice_boot.py fixed.g64 --video pal --screenshot boot.ppm
    `--screenshot FILE` saves the last frame as a PPM, `--dump-drive PREFIX`
    saves drive RAM at each step, and `--trace N` logs the first N drive
    port writes (density, head step, drive PC).
+
+## Emulated copy
+
+`python -m nybulah.emucopy IMAGE OUTDIR` runs the raw read and write paths
+(`rawdisk.read_g64`, `rawdisk.write_g64`) on simulated 1541s with the 8 KB
+expansion (`nybulah.sim`), no hardware involved:
+
+1. A drive holding IMAGE (any image `formats.load` reads) is captured to
+   `orig.g64` (`caps/`), and each track is compared with IMAGE.
+2. `orig.g64` is written to a blank disk and verified (`verify/`). The blank
+   spins at `--rpm`, by default the fastest speed at which every track fits a
+   revolution `--tolerance` fast (`fit_rpm`). The simulated spindle does not
+   wander, so the default tolerance is 0.1%; the filler a write leaves at the
+   splice grows with it.
+3. The written disk is captured to `copy.g64` (`copy-caps/`) and compared
+   with `orig.g64`.
+
+A comparison cuts every sync to `SYNC_MIN_BITS` and aligns the tracks at any
+rotation; a track matches when the copy holds the whole of the original
+revolution with no mismatched bit, plus the filler of a slower revolution.
+`report.json` lists each track's `bits`, `delta` and `mismatched`, `loose`
+(mismatched bits with every run of 7 or more ones cut to 7: a minimum sync
+the capture missed reads as 7 to 9 ones of data) and the write's attempts. To boot the result, `tools/vice_boot.py --workdir DIR
+OUTDIR/copy.g64`.
+
+`tests/test_emucopy.py::test_vorpal_copy_boots` runs this on the image named by
+`NYBULAH_VORPAL_G64` and, with `NYBULAH_VICE_IMAGE` set, cold-boots the image
+once and the copy twice in VICE: each must end with the display on and the
+same text screen. It is skipped without the image. The procedure and results
+for California Games are in [vorpal.md](vorpal.md).
 
 ## Head location
 

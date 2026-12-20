@@ -61,7 +61,9 @@ Boot the unprotected control first. Capture the write-protected original
 to G64 with `--archive`, compare each track with the reference and remove
 the original. Write and verify on a tested blank using an expanded drive,
 recapture and compare the copy, then cold-boot it twice on a stock system.
-Keep images private and record the first protection check reached.
+Keep images private and record the first protection check reached. The
+emulated run, the reference images and what the write needs on hardware
+(a slowed drive, little splice filler) are in [vorpal.md](vorpal.md).
 
 ### Rehearsal on emulated drives
 
