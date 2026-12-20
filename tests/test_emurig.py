@@ -85,6 +85,20 @@ def test_traced_iec_ops_are_not_modelled(adapter):
         )
 
 
+def test_listener_ready_uses_command_timeout(rig, adapter):
+    """ATN hardware acknowledges even when the CPU cannot release DATA."""
+    rig.drives[UNIT].halted = True
+    snap = rig.snapshot()
+
+    def elapsed(timeout):
+        rig.restore(snap)
+        with pytest.raises(XumerTimeout):
+            adapter.iec.talk(UNIT, 15, timeout=timeout)
+        return rig.bus.t - snap["t"]
+
+    assert elapsed(0.2) - elapsed(0.1) == pytest.approx(100_000)
+
+
 def test_snapshot_preserves_pending_reset_release(rig):
     rig.reset(IEC["reset_hold_ms"])
     assert rig.drives[UNIT].halted

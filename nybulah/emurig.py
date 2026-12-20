@@ -267,7 +267,7 @@ class Rig:  # pylint: disable=too-many-instance-attributes
         timeout (docs/spec/iec.md, each byte as talker, step 2)."""
         eoi_last, timeout_s = flags
         self.bus.timing = dataclasses.replace(
-            self.timing, talker_ready_wait_us=timeout_s * 1e6
+            self.timing, listener_ready_us=timeout_s * 1e6
         )
         data = bytearray()
         eoi = False
