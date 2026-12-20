@@ -43,6 +43,12 @@ nybulah syncprobe --dev 8 --save artifacts/sync.npz
 nybulah streamprobe --dev 9 --save artifacts/1581.npz
 ```
 
+Each CLI invocation opens a new session. If a drive has an unrecognized
+ROM and its power-up banner has already been read, wait until all drives
+are idle and run `nybulah bus reset` immediately before the next command.
+This resets every drive on the bus and makes the DOS 73 banner available
+for identification. Repeat before each separate command on such drives.
+
 Check monitor startup, R/W/J/Q, idle watchdog recovery and the 1571
 clock switch both ways. Run the RAM, homing and capture checks below.
 Use known DOS media for D64, D71 and D81 reads. For each format write

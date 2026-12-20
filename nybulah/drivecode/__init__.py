@@ -122,12 +122,12 @@ def entry(program, code):
         "model": program.model,
         "transport": program.transport,
         "clock": list(program.clock),
+        "purpose": program.purpose,
         **(
             {"target_mhz": 1 + CLOCK_PROGRAMS[program.name]}
             if program.purpose == "clock"
             else {}
         ),
-        "purpose": program.purpose,
         "load": load,
         "entry": min(entries.values()),
         "entries": entries,
