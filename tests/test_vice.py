@@ -3,9 +3,6 @@ VIA, WD177x) through the binary monitor; skipped unless NYBULAH_VICE_IMAGE names
 Dockerfile's test-vice image. NYBULAH_VICE_WORKDIR: where disks go, else tmp_path."""
 
 import os
-import pathlib
-import shutil
-import tempfile
 
 import numpy as np
 import pytest
@@ -21,7 +18,6 @@ from nybulah.monitor import drivecode
 from nybulah.nibbler import CODE_BASE, PREP, RESULT, SEEK_CODE, ZP
 
 IMAGE = os.environ.get(vice.IMAGE_ENV)
-WORKDIR_ENV = "NYBULAH_VICE_WORKDIR"
 
 pytestmark = [
     pytest.mark.vice,
@@ -37,18 +33,6 @@ INDEX_REPEATS = 24
 @pytest.fixture(name="image", scope="module")
 def image_fixture():
     return vb.random_d81(3)
-
-
-@pytest.fixture(name="workdir")
-def workdir_fixture(tmp_path):
-    """A directory Docker can bind: under NYBULAH_VICE_WORKDIR when set."""
-    base = os.environ.get(WORKDIR_ENV)
-    if base is None:
-        yield tmp_path
-        return
-    path = pathlib.Path(tempfile.mkdtemp(dir=base))
-    yield path
-    shutil.rmtree(path, ignore_errors=True)
 
 
 def side_sectors(image, cylinder, side):

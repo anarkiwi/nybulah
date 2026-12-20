@@ -67,12 +67,13 @@ nybulah drivecode --out dc/                     # drive programs and manifest.js
 - [features.md](docs/features.md): transports, capture, analysis and format features
 - [hardware.md](docs/hardware.md): bus sessions, hardware check, probes, firmware, transfer rates
 - [protocol.md](docs/protocol.md): XB, SRQ and streaming wire protocols
-- [disk.md](docs/disk.md): drive routines, capture passes, D64/D71 and raw image reading and writing, assembling and patching G64s, head location
+- [disk.md](docs/disk.md): drive routines, capture passes, D64/D71 and raw image reading and writing, emulated copy, assembling and patching G64s, head location
 - [analysis.md](docs/analysis.md): faults, disk map, flux view, 1581 WD177x tracks, on the `vagrant_moses.images` codecs
 - [formats.md](docs/formats.md): image formats, flux decoding, licences
 - [scenarios.md](docs/scenarios.md): track scenarios in preserved images
 - [comparison.md](docs/comparison.md): other tools, historic copiers, gaps
 - [vice.md](docs/vice.md): drive code on VICE's true drive emulation (binary monitor bench)
+- [vorpal.md](docs/vorpal.md): emulated copy of a Vorpal-protected disk, and what it needs on hardware
 
 ## Development
 

@@ -100,6 +100,13 @@ Capabilities of the tools above that nybulah does not have:
   sector 0, the longest gap or sync, a skew or a timer.
   ([nibtools readme](https://github.com/OpenCBM/nibtools/blob/master/readme.txt),
   [protection methods](https://www.commodoregames.net/copyprotection/protection-methods.asp))
+- **Tracks longer than the writing drive's revolution, on hardware.** A
+  raw write fits a track only on a drive slowed until it fits within
+  `--tolerance`, with the stream covering a revolution in 31 pages of
+  expansion RAM, and leaves the speed error as filler at the splice. Vorpal
+  tracks are about 1% long and their loader tolerates little splice filler
+  ([vorpal.md](vorpal.md)); no write policy absorbs the error in a sync or
+  measures the speed per track.
 - **Fat tracks.** Not detected and not reproduced
   ([scenarios.md](scenarios.md#how-each-scenario-presents-and-what-handles-it);
   [nibtools readme](https://github.com/OpenCBM/nibtools/blob/master/readme.txt)).

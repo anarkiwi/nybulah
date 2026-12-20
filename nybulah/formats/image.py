@@ -7,6 +7,7 @@ import pathlib
 from vagrant_moses.images import image as images
 from vagrant_moses.images.capture import segments
 from vagrant_moses.images.g64 import SIDE1
+from vagrant_moses.images.gcr import runs_of_ones
 
 CAPTURE_PATTERN = "read-*.npz"
 
@@ -22,6 +23,15 @@ def from_nibbler(cap):
     return key, images.Capture(segments(cap).bits, cap.density, framed=cap)
 
 
+def most_synced(captures):
+    """The captures whose revolution holds the most syncs: a capture can miss a
+    sync, and then holds its latched ones as data."""
+    counts = [
+        len(runs_of_ones(images.revolution(c)[0], circular=True)[0]) for c in captures
+    ]
+    return [c for c, n in zip(captures, counts) if n == max(counts)]
+
+
 def load_captures(folder, pattern=CAPTURE_PATTERN):
     """``{halftrack | side: [Capture]}`` from saved nibbler capture records."""
     nibbler = importlib.import_module(f"{__package__.rpartition('.')[0]}.nibbler")
@@ -29,7 +39,7 @@ def load_captures(folder, pattern=CAPTURE_PATTERN):
     for path in sorted(pathlib.Path(folder).glob(pattern)):
         key, cap = from_nibbler(nibbler.Capture.load(path))
         captures.setdefault(key, []).append(cap)
-    return captures
+    return {key: most_synced(caps) for key, caps in captures.items()}
 
 
 def load(path, **options):

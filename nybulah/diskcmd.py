@@ -71,7 +71,7 @@ def _raw(args, nib, write, kw):
     """Write any raw image, or read a G64/G71; returns the summary."""
     if write:
         g64 = images.to_g64(load_image(args.image))
-        out = rawdisk.write_g64(nib, g64, args.align, **kw)
+        out = rawdisk.write_g64(nib, g64, args.align, tolerance=args.tolerance, **kw)
         out["skipped"] = [images.track_name(k) for k in out["skipped"]]
         out["failed"] = disk.failed(out)
         return out
@@ -124,6 +124,13 @@ class Command:
                 choices=rawdisk.ALIGNS,
                 default="none",
                 help="raw image: write each track's byte 0 at the index (1571)",
+            )
+            ap.add_argument(
+                "--tolerance",
+                type=float,
+                default=rawdisk.MEASURED_TOLERANCE,
+                help="raw image: speed change, as a fraction of the measured"
+                " revolution, each track's write must survive",
             )
         else:
             ap.add_argument("--tracks", type=int, choices=(35, 40), default=35)
