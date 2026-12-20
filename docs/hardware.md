@@ -1066,3 +1066,11 @@ pause past the idle window or a failed command resets the bus and raises
 `write`, `sense`, `stream`); the session then has nothing left to restore.
 Host work that may outlast the idle window (alignment, comparison) runs after
 `close`, as `pattern` does.
+
+`close` puts VIA2 port B's motor, LED and density bits (`$6C`) back as `open`
+read them, through prep. DOS keeps its motor's state in RAM (`$3E`, the drive
+whose motor runs, `$FF` for none, and `$20`'s run bits), its job loop starts
+the motor only when `$3E` names another drive, and only its own motor-off path
+clears both. A motor stopped behind its back after a DOS read stays stopped and
+the next read fails with `21, READ ERROR`. The 1581's `Mfm1581.close` puts CIA
+port A's motor, LED and side bits back the same way.

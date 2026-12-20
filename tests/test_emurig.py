@@ -8,7 +8,9 @@ import pytest
 from xumer.constants import Lines, Op
 from xumer.errors import XumerError, XumerTimeout
 
+from nybulah import rehearse
 from nybulah.emurig import Rig
+from nybulah.nibbler import Nibbler
 from nybulah.xhost import Monitor
 
 UNIT = 10
@@ -103,3 +105,24 @@ def test_atn_during_the_monitor_exit_reaches_dos(dos_roms):
         with Monitor(adapter, 8, "1571") as mon:
             mon.write(0x0300, b"\x60")
         assert str(adapter.dos.status(8)).startswith("00")
+
+
+@pytest.mark.parametrize("model", ["1541", "1571"])
+@pytest.mark.parametrize("track", [17, 31])
+def test_dos_reads_after_a_capture_closes(dos_roms, model, track):
+    """DOS keeps its motor's state in RAM ($3E, $20) and starts the motor only for a
+    drive $3E does not name: after a DOS read the nibbler opens on a running motor,
+    and close puts the motor, LED and density bits back as it found them, so the next
+    DOS read finds the disk turning."""
+    image = rehearse.random_image(".d64", 5)
+    disks = {8: rehearse.medium(".d64", image)}
+    rig = Rig({8: model}, disks, expanded=(8,), roms=dos_roms)
+    want = image.data[image.span(18)]
+    with contextlib.closing(rig.adapter()) as adapter:
+        assert bytes(adapter.dos.read_sector(8, 18, 0)) == want[0].tobytes()
+        with (
+            Monitor(adapter, 8, model) as mon,
+            Nibbler(mon, model, spinup_s=0, sleep=lambda s: None) as nib,
+        ):
+            nib.capture(2 * track)
+        assert bytes(adapter.dos.read_sector(8, 18, 1)) == want[1].tobytes()
