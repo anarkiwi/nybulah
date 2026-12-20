@@ -902,8 +902,10 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
             raise TrackError("the sync sensor needs the drive at 2 MHz")
         ri, rpg = mon.read(tss.ZP + tss.PARAMS["ri"], 2)
         size = (rpg - tss.REC_PAGE) * 256 + ri
-        raw = mon.read(tss.REC_PAGE << 8, size) if size else b""
-        return tss.Sensed(np.frombuffer(bytes(raw), np.uint8), status, density)
+        raw = bytes(mon.read(tss.REC_PAGE << 8, size)) if size else b""
+        if not tss.records_in_ram(mon):
+            raise TrackError("the sync sensor needs expansion RAM at $6000-$7FFF")
+        return tss.Sensed(np.frombuffer(raw, np.uint8), status, density)
 
     def _pass(self, kind, mode, anchor=b""):
         self._load(self._track_code)

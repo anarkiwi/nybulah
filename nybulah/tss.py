@@ -37,6 +37,17 @@ TAIL_BLIND = 210  # cycles after a record's release read before SYNC is read aga
 FALL = 8  # bytes a placement may fall between syncs (the counts are exact)
 
 
+def records_in_ram(mon):
+    """Whether the first and last record pages read back what is written there;
+    run after a pass, which a probe before it would shift."""
+    for page in (REC_PAGE, REC_END_PAGE - 1):
+        probe = bytes([page, ~page & 0xFF, 0x55, 0xAA])
+        mon.write(page << 8, probe)
+        if bytes(mon.read(page << 8, len(probe))) != probe:
+            return False
+    return True
+
+
 def t2_value(lo, hi, delay):
     """T2 at the lo read, from a lo/hi pair read ``delay`` cycles apart."""
     lo, hi = np.asarray(lo, np.int64), np.asarray(hi, np.int64)

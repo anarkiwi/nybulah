@@ -82,6 +82,7 @@ ACR_T1_FREERUN = $40
 IRQ_T1   = $40
 LSNADR   = $77                  ; DOS's listen and talk addresses: a session's
 TLKADR   = $78                  ; zero page covers them
+ATNPND   = $7C                  ; DOS's ATN pending flag, set by its CA1 handler
 
 ACK_HELD = ATNA
 CLOCK_HZ = 1000000
@@ -228,6 +229,12 @@ exit:   ldx savesp
         lda viasave+1
         sta IER                 ; re-enables what was enabled (bit 7 reads 1)
         lda VIA1PA              ; clear CA1 (ATN) flag
+.if PROTO >= 4
+        bit IEC                 ; an ATN already asserted lost its edge: flag
+        bpl :+                  ; it as DOS's CA1 handler does
+        inc ATNPND
+:
+.endif
         pla
         sta TLKADR
         pla

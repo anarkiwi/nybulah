@@ -1,0 +1,105 @@
+"""xumer's host stack on vagrant-moses drives running their DOS ROMs (nybulah.emurig)."""
+
+import contextlib
+import struct
+
+import numpy as np
+import pytest
+from xumer.constants import Lines, Op
+from xumer.errors import XumerError, XumerTimeout
+
+from nybulah.emurig import Rig
+from nybulah.xhost import Monitor
+
+UNIT = 10
+
+
+@pytest.fixture(name="rig")
+def rig_fixture(dos_roms):
+    return Rig({UNIT: "1541"}, expanded=(UNIT,), roms=dos_roms)
+
+
+@pytest.fixture(name="adapter")
+def adapter_fixture(rig):
+    with contextlib.closing(rig.adapter()) as adapter:
+        yield adapter
+
+
+def test_dos_reads_drive_memory(rig, adapter):
+    assert str(adapter.dos.status(UNIT)).startswith("00")
+    got = adapter.dos.read_memory(UNIT, 0xFE80, 300)
+    assert got == bytes(rig.drives[UNIT].read(0xFE80, len(got)))
+    adapter.dos.write_memory(UNIT, 0x8000, b"rehearsal", allow_io=True)
+    assert adapter.dos.read_memory(UNIT, 0x8000, 9, allow_io=True) == b"rehearsal"
+    assert bytes(rig.drives[UNIT].read(0x8000, 9)) == b"rehearsal"
+
+
+def test_absent_device_and_raw_atn(adapter):
+    with pytest.raises(XumerError):
+        adapter.dos.status(11)
+    adapter.iec.atn(bytes([0x20 + UNIT, 0x6F]), after="release")
+    adapter.iec.open(UNIT, 15, b"UI")
+    adapter.iec.close(UNIT, 15)
+    assert adapter.lines() & (Lines.CLK | Lines.ATN) == 0
+
+
+def test_line_ops_drive_the_wires(rig, adapter):
+    adapter.set_lines(assert_=Lines.CLK)
+    assert rig.bus.out == int(Lines.CLK) and adapter.lines() & Lines.CLK
+    with pytest.raises(XumerTimeout):
+        adapter.wait_lines(Lines.SRQ, Lines.SRQ, timeout=0.01)
+    assert rig.bus.out == 0
+    adapter.set_lines(assert_=Lines.ATN)
+    with pytest.raises(XumerError, match="bus_busy|0x21"):
+        adapter.iec.talk(UNIT, 15)
+    adapter.set_lines(release=Lines.ATN)
+
+
+def test_bus_reset_brings_back_the_power_on_status(rig, adapter):
+    t0 = rig.bus.t
+    result = adapter.reset_bus()
+    assert result.lines & (Lines.CLK | Lines.DATA) == 0
+    assert rig.bus.t > t0 and adapter.dos.status(UNIT).code == 73
+
+
+def test_monitor_round_trip_on_the_expansion(rig, adapter):
+    data = np.random.default_rng(0).bytes(1024)
+    with Monitor(adapter, UNIT, "1541") as mon:
+        mon.write(0x8000, data)
+        assert mon.read(0x8000, len(data)) == data
+        assert bytes(rig.drives[UNIT].read(0x8000, len(data))) == data
+    assert rig.active == UNIT and str(adapter.dos.status(UNIT)).startswith("00")
+
+
+def test_timed_ops_without_drive_code_time_out(adapter):
+    with pytest.raises(XumerTimeout):
+        adapter.xb().open(timeout=0.1)
+
+
+def test_traced_iec_ops_are_not_modelled(adapter):
+    with pytest.raises(XumerError, match="not_supported|0x2"):
+        adapter.bus_command(
+            Op.iec_listen, params=bytes([UNIT, 15]), flags=1 << 7, in_len=64
+        )
+
+
+def test_snapshot_restores_memory_and_time(rig, adapter):
+    snap = rig.snapshot()
+    adapter.dos.write_memory(UNIT, 0x0300, b"\x55" * 4)
+    assert rig.bus.t > snap["t"]
+    rig.restore(snap)
+    assert rig.bus.t == snap["t"] and rig.clock.now == rig.due()
+    assert bytes(rig.drives[UNIT].read(0x0300, 4)) != b"\x55" * 4
+
+
+def test_memory_write_command_reaches_dos(rig, adapter):
+    adapter.dos.command(UNIT, b"M-W" + struct.pack("<HB", 0x8100, 2) + b"ok")
+    assert bytes(rig.drives[UNIT].read(0x8100, 2)) == b"ok"
+
+
+def test_atn_during_the_monitor_exit_reaches_dos(dos_roms):
+    rig = Rig({8: "1571"}, roms=dos_roms)
+    with contextlib.closing(rig.adapter()) as adapter:
+        with Monitor(adapter, 8, "1571") as mon:
+            mon.write(0x0300, b"\x60")
+        assert str(adapter.dos.status(8)).startswith("00")
