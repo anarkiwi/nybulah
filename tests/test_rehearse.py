@@ -14,7 +14,7 @@ from vagrant_moses.drive import Disk, MfmDisk
 from nybulah import rehearse
 from nybulah.emurig import LAYOUT, Rig
 
-EXPECTED = dict.fromkeys(rehearse.ITEMS, "passed") | {"format-9": "not emulatable"}
+EXPECTED = dict.fromkeys(rehearse.ITEMS, "passed")
 
 
 def test_images_and_media():
