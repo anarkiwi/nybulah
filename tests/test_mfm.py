@@ -7,22 +7,20 @@ from vagrant_moses.images.crc import SYNC3, crc16
 from vagrant_moses.images.mfm import Flag
 from vagrant_moses.images.sector import SectorError as E
 from vagrant_moses.wd1772 import DRQ_WINDOW
+from vagrant_moses.images.mfm import BYTE_US, size_code
+from vagrant_moses.images.mfmcap import ST_CRC, decode_ids
 
 from nybulah.analysis.mfm import (
-    BYTE_US,
-    ST_CRC,
     ST_DELETED,
     ST_LOST,
     ST_RNF,
     compare_revolutions,
-    decode_ids,
     decode_reads,
     false_syncs,
     plan_track,
     read_track_view,
     rle,
     runs,
-    size_code,
     unrle,
     wd_write_sector,
     wd_write_track,

@@ -1,6 +1,6 @@
 """Disk map renderings: polar disk, animated disk, SVG/HTML strip and terminal strip.
 
-Colours follow :class:`~nybulah.analysis.diskmap.Cls`; standard content is a
+Colours follow :class:`~vagrant_moses.images.diskmap.Cls`; standard content is a
 recessive grey so only anomalies stand out. Matplotlib and Pillow (the ``viz``
 extra) are needed for the PNG and APNG renderings only.
 """
@@ -9,10 +9,7 @@ import html
 import pathlib
 
 import numpy as np
-from vagrant_moses.images.g64 import SIDE1
-
-from . import fluxviz
-from .analysis.diskmap import (
+from vagrant_moses.images.diskmap import (
     FAULT_MARK,
     UNSTABLE_MARK,
     WIDE,
@@ -20,7 +17,10 @@ from .analysis.diskmap import (
     Kind,
     Stability,
 )
-from .formats.image import track_name
+from vagrant_moses.images.g64 import SIDE1
+from vagrant_moses.images.image import track_name
+
+from . import fluxviz
 
 PALETTE = (
     "#fcfcfb",

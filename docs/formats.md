@@ -1,9 +1,13 @@
 # Image formats
 
-`nybulah.formats.load(path)` (or `loads(bytes, name)`) sniffs the format and
-returns a `DiskImage`. A directory loads as nibbler capture records when it
-holds `read-*.npz` records (`read --archive`), otherwise as a KryoFlux stream
-set. Its `tracks` map a key to a list of `Capture`s. The key
+The image readers, writers and the `DiskImage` API are
+`vagrant_moses.images` (`image`, `scp`, `kryoflux`, `imd`, `mfmcap`), documented
+in vagrant-moses's `docs/images.md`. `nybulah.formats.image.load(path)` loads a
+directory of nibbler capture records (`read-*.npz`, from `read --archive`) as
+their captures (`load_captures`, `from_nibbler`); any other path goes to
+`vagrant_moses.images.image.load` (bytes: `loads(bytes, name)`), which sniffs
+the format and returns a `DiskImage`. A directory without records loads as a
+KryoFlux stream set. Its `tracks` map a key to a list of `Capture`s. The key
 is the halftrack (2 = track 1), with `SIDE1` (0x80) set for the second side.
 Each `Capture` holds:
 
@@ -57,7 +61,7 @@ From the command line:
 
 ## 1581 MFM images
 
-`nybulah.formats.mfmcap.load_disk(path)` loads D81, IMD and 1581 capture npz
+`vagrant_moses.images.mfmcap.load_disk(path)` loads D81, IMD and 1581 capture npz
 files, or a directory of capture npz files, into an `MfmDisk`. It returns None
 for other files. `MfmDisk.tracks` maps `(cylinder, physical head)` to
 `vagrant_moses.images.mfm.MfmTrack` decodes of Read Track output or media. `MfmDisk.ids`
@@ -76,7 +80,7 @@ in (track, sector) order, with 3200 optional error bytes. `D81.info()` reads:
 halves of a physical sector take the more severe error byte. `from_decodes`
 keeps the best read of each physical sector over all revolutions.
 
-**IMD** (`formats.imd`). Written from chapter 6 of Dave Dunfield's ImageDisk
+**IMD** (`vagrant_moses.images.imd`). Written from chapter 6 of Dave Dunfield's ImageDisk
 `IMD.TXT` (1.18): the ASCII header ends with $1A; each track then has mode,
 cylinder, head (bit 7: cylinder map, bit 6: head map), count and size code; the
 sector numbering map; the optional maps; and records 0–8 (unavailable, normal,
@@ -88,7 +92,7 @@ rotational order. Sectors with ID CRC errors are left out, as ImageDisk cannot
 read them. Import encodes the sectors with 1581 gaps; gap 3 shrinks, down to
 the WD1772 minimum of 2 bytes, when they overflow 6250 bytes.
 
-**Capture record** (`formats.mfmcap.MfmCapture`, npz version 1):
+**Capture record** (`vagrant_moses.images.mfmcap.MfmCapture`, npz version 1):
 
 | field | meaning |
 |---|---|

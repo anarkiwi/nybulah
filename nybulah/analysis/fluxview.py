@@ -12,12 +12,11 @@ import numpy as np
 from tqdm import tqdm
 from vagrant_moses.images.capture import segments
 from vagrant_moses.images.cycle import TrackKind, find_cycle, lag_window
+from vagrant_moses.images.diskmap import _anchor, _faults, align
 from vagrant_moses.images.g64 import SIDE1
 from vagrant_moses.images.gcr import bits_per_revolution, speed_zone
 from vagrant_moses.images.p64 import divider, interval_bits
-
-from .diskmap import _anchor, _faults, align
-from .regions import ILLEGAL_ZEROS, chains, parse
+from vagrant_moses.images.regions import ILLEGAL_ZEROS, chains, parse
 
 TIMING = ("flux", "tb", "zones", "track")
 CARRIES_PER_CELL = 4
@@ -329,7 +328,7 @@ class FluxTrack:
 def build_track(key, captures):
     """:class:`FluxTrack` of every whole revolution of a track's captures; the
     reference is the first of the best capture (:func:`best_revolution`)."""
-    from ..formats.image import best_revolution
+    from vagrant_moses.images.image import best_revolution
 
     best = best_revolution(captures, key)[0] if len(captures) > 1 else captures[0]
     revs = []

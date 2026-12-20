@@ -10,18 +10,13 @@ import pathlib
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.convert import revolution_bytes
 from vagrant_moses.images.g64 import G64, G64Track
 from vagrant_moses.images.gcr import bits_per_revolution, runs_of_ones
+from vagrant_moses.images.image import best_revolution, track_zone
 from vagrant_moses.images.sector import SectorError, decode_track, sync_headers
 
-from .image import (
-    CAPTURE_PATTERN,
-    best_revolution,
-    load,
-    load_captures,
-    revolution_bytes,
-    track_zone,
-)
+from .image import CAPTURE_PATTERN, load, load_captures
 
 TOLERANCE = 64
 

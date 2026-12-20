@@ -1,10 +1,2 @@
-"""Capture analysis on top of :mod:`vagrant_moses.images`: faults, disk maps, flux
-views and synthetic captures."""
-
-from .faults import FaultKind, capture_faults, gcr_faults
-
-__all__ = [
-    "FaultKind",
-    "capture_faults",
-    "gcr_faults",
-]
+"""Capture analysis on top of :mod:`vagrant_moses.images`: flux views, MFM disk maps,
+linear capture patterns and synthetic captures."""

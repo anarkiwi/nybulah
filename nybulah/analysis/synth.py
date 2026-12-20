@@ -149,7 +149,7 @@ def synthetic_disk(revolutions=4, rng=0):
     Returns ``(DiskImage, truth)``; ``truth`` lists ``(key, kind name, start,
     end, revolution or None)`` with spans in bits from the index.
     """
-    from ..formats.image import Capture, DiskImage
+    from vagrant_moses.images.image import Capture, DiskImage
 
     rng = np.random.default_rng(rng)
     tracks = {t: _dos(t, rng) for t in range(1, 36)}

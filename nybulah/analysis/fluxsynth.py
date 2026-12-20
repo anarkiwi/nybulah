@@ -72,7 +72,7 @@ def synthetic_flux_disk(revolutions=4, rng=0):
     Returns ``(DiskImage, truth)``; ``truth`` lists ``(key, feature, start,
     end, revolution or None, value)`` with spans in turns from the index.
     """
-    from ..formats.image import DiskImage, flux_capture
+    from vagrant_moses.images.image import DiskImage, flux_capture
 
     rng = np.random.default_rng(rng)
 

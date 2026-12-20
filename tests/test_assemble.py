@@ -6,10 +6,10 @@ import pytest
 from vagrant_moses.images.g64 import G64, G64Track, read_g64, write_g64
 from vagrant_moses.images.gcr import runs_of_ones, to_bits
 from vagrant_moses.images.sector import SectorError, decode_track, format_track
+from vagrant_moses.images.image import Capture
 
 from nybulah import cli
 from nybulah.formats import assemble as asm
-from nybulah.formats.image import Capture
 from nybulah.imagecmd import sectors_spec, tracks_spec
 
 RNG = np.random.default_rng(7)

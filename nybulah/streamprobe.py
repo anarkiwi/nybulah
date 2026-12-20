@@ -9,9 +9,9 @@ import json
 import pathlib
 
 import numpy as np
+from vagrant_moses.images.mfmcap import save_captures
 
 from . import disk1581, homeprobe, r1581
-from .formats.mfmcap import save_captures
 from .monitor import Monitor
 from .nibbler import MAX_HALFTRACK, STREAM_REVS, Nibbler
 from .ramcheck import locate

@@ -10,8 +10,8 @@ import numpy as np
 from tqdm import tqdm
 from vagrant_moses.images.capture import segments
 from vagrant_moses.images.cycle import TrackKind, find_cycle
+from vagrant_moses.images.faults import FaultKind, capture_faults
 
-from nybulah.analysis.faults import FaultKind, capture_faults
 from nybulah.nibbler import Capture
 
 PAGE = 256

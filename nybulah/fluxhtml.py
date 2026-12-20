@@ -12,10 +12,10 @@ import zlib
 import numpy as np
 from vagrant_moses.images.g64 import SIDE1
 from vagrant_moses.images.p64 import divider
+from vagrant_moses.images.image import track_name
 
 from . import fluxviz as fv
 from .analysis.fluxview import KERNEL_CELLS, interval_edges, standard_zone
-from .formats.image import track_name
 
 DRIFT_SAMPLES = 512
 

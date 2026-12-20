@@ -6,9 +6,9 @@ import pathlib
 import numpy as np
 from tqdm import tqdm
 from vagrant_moses.images import d81, mfm
+from vagrant_moses.images.mfmcap import ST_CRC, save_captures
 
-from .analysis.mfm import ST_CRC, ST_LOST, ST_RNF, decode_reads, plan_track
-from .formats.mfmcap import save_captures
+from .analysis.mfm import ST_LOST, ST_RNF, decode_reads, plan_track
 from .r1581 import MAX_CYL, ST_WP, TrackError
 
 CYLINDERS = d81.TRACKS

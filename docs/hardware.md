@@ -409,6 +409,16 @@ The model delivers the sync byte from 7 cells on, always.
 python tools/drqwait.py --rpm 297 300 303
 ```
 
+`tools/whole_disk.py` writes a random D81 to a blank simulated 1581 over s4
+(Write Track and Write Sector by SRQ, verified through the stream), reads it
+back through the stream and compares the images byte for byte. It prints the
+wall time of each phase, the simulated time and the host load as JSON;
+`--limit S` fails a run slower than S seconds.
+
+```sh
+python tools/whole_disk.py --limit 155
+```
+
 ## Disk survey (read-only)
 
 With a formatted disk in each drive, `--disk` adds one read-only step per

@@ -2,14 +2,18 @@ import json
 
 import numpy as np
 import pytest
-from vagrant_moses.images import D81, d81, mfm
+from vagrant_moses.images import D81, d81, imd, mfm, mfmcap
+from vagrant_moses.images.diskmap import Cls, Kind, Stability
 from vagrant_moses.images.mfm import SectorSpec
+from vagrant_moses.images.mfmcap import (
+    MfmCapture,
+    MfmDisk,
+    load_captures,
+    save_captures,
+)
 
 from nybulah import cli, viz
-from nybulah.analysis.diskmap import Cls, Kind, Stability
 from nybulah.analysis.mfmmap import MFM_KINDS, map_key, mfm_disk_map, track_regions
-from nybulah.formats import MfmCapture, MfmDisk, load_captures, save_captures
-from nybulah.formats import imd, mfmcap
 
 CYL, HEAD = 3, 0
 SIDE = mfm.head_side(HEAD)

@@ -15,10 +15,10 @@ import traceback
 
 import numpy as np
 from tqdm import tqdm
+from vagrant_moses.images.diskmap import Cls, Kind, Stability, disk_map
+from vagrant_moses.images.image import loads
 
 from nybulah import survey
-from nybulah.analysis.diskmap import Cls, Kind, Stability, disk_map
-from nybulah.formats import loads
 
 
 def _map(job):

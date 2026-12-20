@@ -19,14 +19,15 @@ from vagrant_moses.images.gcr import (
     to_bits,
     to_bytes,
 )
+from vagrant_moses.images.image import DiskImage, revolution, to_g64, track_zone
+from vagrant_moses.images.regions import agreement, canonical_keep, ranges
 from vagrant_moses.images.sector import GAP_BYTE
 
 from . import passes
 from . import stream as fmt
-from .analysis.regions import agreement, canonical_keep, ranges
 from .disk import SIDE1_TRACK_BASE, Archive, TrackJob, calibrate, cells_at
 from .disk import revolution_cells, revolution_stream
-from .formats.image import DiskImage, from_nibbler, revolution, to_g64, track_zone
+from .formats.image import from_nibbler
 from .nibbler import CELLS_PER_BYTE, MAX_HALFTRACK, TrackError
 
 SYNC_LOW_LAG = 8  # an n-one run holds SYNC low for about n - 8 cells (protocol.md)

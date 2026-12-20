@@ -7,9 +7,7 @@ import zipfile
 import pytest
 from tqdm import tqdm
 from vagrant_moses.images.cycle import TrackKind, header_period, lag_window
-
-from nybulah.formats import loads
-from nybulah.formats.image import revolution
+from vagrant_moses.images.image import loads, revolution
 
 CORPUS = os.environ.get("NYBULAH_CORPUS")
 SAMPLE = int(os.environ.get("NYBULAH_CORPUS_SAMPLE", "20"))

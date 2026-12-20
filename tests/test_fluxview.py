@@ -3,6 +3,8 @@ import pathlib
 import numpy as np
 import pytest
 
+from vagrant_moses.images.image import Capture, DiskImage, flux_capture
+
 from nybulah import survey
 from nybulah.analysis import fluxsynth
 from nybulah.analysis.fluxsynth import synthetic_flux_disk, track_flux
@@ -14,7 +16,6 @@ from nybulah.analysis.fluxview import (
     standard_zone,
 )
 from nybulah.analysis.synth import synthetic_disk
-from nybulah.formats.image import Capture, DiskImage, flux_capture
 from nybulah.nibbler import Capture as Record
 
 BINS = 2048
