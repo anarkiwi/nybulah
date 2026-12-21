@@ -14,7 +14,7 @@ before moving on. Records stream as JSON lines to
 
 ## Flashing the ZoomFloppy firmware
 
-Use the [xumer build and recovery instructions](https://github.com/anarkiwi/xumer/blob/0ba2bd215de3683251cee0ea7dc0f9cf9d8293bd/docs/build.md)
+Use the [xumer build and recovery instructions](https://github.com/anarkiwi/xumer/blob/33c58dfe2577592380106eec977607639ef1228a/docs/build.md)
 at the Git revision pinned in pyproject.toml. Install its host package,
 Git and libusb 1.0. Run `xumer udev` to inspect the rule and
 `xumer udev --install` as root to install it. Keep the known-good
@@ -30,30 +30,39 @@ Keep the xumer JSONL and USB recordings, the manifest and the nybulah
 logs under `artifacts/`. Record both commit IDs, firmware build ID, drive
 ROMs, RAM expansions, disk IDs and results here.
 
-After stages 0–2 pass on the same build, regenerate the export. Clock
-programs now declare `target_mhz` in addition to their supported clocks.
+Build the minimal and full firmware from one xumer commit. With the drives
+disconnected, verify stages 0 and 1 including recovery. Connect the drives
+for stages 2 and 3. Use write-protected, known-readable DOS disks with a
+small PRG so that directory, file, sector and stream comparisons all run.
+Regenerate the drive programs from the nybulah build under test.
 
 ```sh
 nybulah drivecode --out artifacts/dc
+xumer verify --stage 2 --hex artifacts/firmware/full.hex --drives 8,9,10
 xumer verify --stage 3 --hex artifacts/firmware/full.hex --drives 8,9,10 --drive-code artifacts/dc
-nybulah bus reset "wait 8 9 10" "identify 8 9 10"
 nybulah hwcheck --devs 8 9 10 --fast --disk
 nybulah streamprobe --dev 8 --save artifacts/1571.npz
 nybulah syncprobe --dev 8 --save artifacts/sync.npz
 nybulah streamprobe --dev 9 --save artifacts/1581.npz
 ```
 
-Each CLI invocation opens a new session. If a drive has an unrecognized
-ROM and its power-up banner has already been read, wait until all drives
-are idle and run `nybulah bus reset` immediately before the next command.
-This resets every drive on the bus and makes the DOS 73 banner available
-for identification. Repeat before each separate command on such drives.
+Keep the first failure and the bus trace. Check the recorded reset attempts
+and any automatic recovery before authorizing another run. Reuse the stage
+identification and benchmark results. If a ROM needs the power-up banner
+for identification, account for that reset separately.
 
-Check monitor startup, R/W/J/Q, idle watchdog recovery and the 1571
-clock switch both ways. Run the RAM, homing and capture checks below.
-Use known DOS media for D64, D71 and D81 reads. For each format write
-only to expendable media, re-read and compare data and error tables.
-Retain the older monitors until all three models pass.
+Check monitor startup, R/W/J/Q, idle watchdog recovery and the 1571 CPU
+clock switch both ways. Run units 8, 9, 10 and 8 in sequence without a bus
+reset between monitors. Check the first command after each switch and the
+final DOS status on every unit. Run the RAM checks and dry homing probes
+below before authorizing head movement.
+
+Record media results separately. Compare D64, D71 and D81 reads against
+known images. For write checks use only explicitly designated scratch
+disks, re-read and compare data and error tables. For a suspect sector
+compare the DOS buffer and captured bytes against a known-good disk
+before attributing the failure to the transport. Keep spindle speeds
+unchanged. Retain the older monitors until all three models pass.
 
 For [the Vorpal test](https://github.com/anarkiwi/nybulah/issues/69),
 verify the exact title and release against a preservation reference.
@@ -92,15 +101,12 @@ clock switch both ways), `chunk13` (no memory-read is sent with a count of
 13) and `d64`, `d71`, `d81` (read a known disk, write a random image to a
 blank one, re-read, compare data and error tables).
 
-The checklist requires every item to pass. DOS and timed transfers share the
-same native bus, including the other drives running their ROMs. Each target
-leads its timing checks. Changing leaders starts the drives cold with their
-disks because a follower can miss edges in a timed transfer.
-The 1541 and 1571 retain the head position, stepper phase and DOS track
-(`$22`). Before a cold boot, the emulator aligns each GCR head to the nearest
-halftrack matching the VIA stepper phase. This models a seated head. The
-physical power-up alignment remains to be checked. The 1571 formats in its default single-sided mode. The D71 checks
-use double-sided images placed on the emulated disk.
+All items must pass on one emulated bus. Switching targets preserves RAM,
+drive state and mounted media. Before boot, the emulator aligns each GCR
+head to the nearest halftrack matching the VIA stepper phase. This models
+a seated head. Physical power-up alignment remains to be checked. The
+1571 formats in its default single-sided mode. The D71 checks use
+double-sided images placed on the emulated disk.
 
 ## Bus sessions
 

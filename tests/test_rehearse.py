@@ -7,7 +7,6 @@ import json
 import os
 import types
 
-import numpy as np
 import pytest
 from vagrant_moses.drive import Disk, MfmDisk
 
@@ -26,7 +25,6 @@ def test_images_and_media():
     assert isinstance(rehearse.medium(".d81"), MfmDisk)
     disk = rehearse.medium(".d64", image)
     assert isinstance(disk, Disk) and rehearse.medium(".d71") is not None
-    assert list(rehearse.led(10)) == [10, 8, 9] and rehearse.led(9)[9] == "1581"
 
 
 def test_require_and_unknown_items(tmp_path):
@@ -49,7 +47,7 @@ def test_recorder_keeps_command_channel_counts():
 
 @pytest.fixture(name="rehearsal", scope="module")
 def rehearsal_fixture(tmp_path_factory, dos_roms):
-    rig = Rig(LAYOUT, roms=dos_roms)
+    rig = Rig(LAYOUT, expanded=rehearse.EXPANDED, roms=dos_roms)
     return rehearse.Rehearsal(tmp_path_factory.mktemp("rehearsal"), rig)
 
 
@@ -70,28 +68,21 @@ def test_failures_are_recorded(rehearsal, monkeypatch):
     def missing(_rh):
         raise rehearse.NotEmulatable("missing")
 
-    monkeypatch.setitem(rehearse.ITEMS, "broken", (8, broken))
-    monkeypatch.setitem(rehearse.ITEMS, "missing", (8, missing))
+    monkeypatch.setitem(rehearse.ITEMS, "broken", broken)
+    monkeypatch.setitem(rehearse.ITEMS, "missing", missing)
     records = rehearsal.run(["broken", "missing"], emit=lambda line: None)
     assert [r["result"] for r in records[-2:]] == ["failed", "not emulatable"]
     assert records[-2]["error"] == "Failed: broken" and records[-1]["why"] == "missing"
 
 
-def test_a_new_leader_keeps_the_disks(rehearsal):
+def test_monitors_share_live_drives(rehearsal):
     rig = rehearsal.rig
-    marked = np.random.default_rng(0).integers(0, 256, (683, 256), dtype=np.uint8)
-    rig.drives[10].insert(rehearse.medium(".d64", rehearse.IMAGES[".d64"].cls(marked)))
-    rig.drives[8].poke(0x22, 31)
-    rig.drives[8].poke(0x1C00, rig.drives[8].read(0x1C00, 1)[0] & ~3 | 2)
-    rig.drives[8].halftrack = 62
-    moved = rehearsal.lead(10)
-    assert moved is not rig and next(iter(moved.drives)) == 10
-    head = moved.drives[8]
-    assert head.halftrack == 62 and head.read(0x22, 1)[0] == 31
-    assert head.read(0x1C00, 1)[0] & 3 == 2
-    assert moved.drives[10].disk().to_image("d64") == rig.drives[10].disk().to_image(
-        "d64"
-    )
+    rig.drives[8].poke(0x6000, 0xA5)
+    items = ["monitor-8", "monitor-9", "monitor-10", "monitor-8"]
+    records = rehearsal.run(items)[-len(items) :]
+    assert [r["result"] for r in records] == ["passed"] * len(items), records
+    assert rehearsal.rig is rig
+    assert rig.drives[8].read(0x6000, 1) == b"\xa5"
 
 
 @pytest.mark.rehearsal

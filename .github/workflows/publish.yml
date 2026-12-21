@@ -30,13 +30,22 @@ jobs:
           pip install build twine
           python -m build
           twine check --strict dist/*
-          unzip -l dist/*.whl | grep -q 'drivecode/.*\.bin'
+      - name: Install wheel and validate drive code outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          source "$RUNNER_TEMP/smoke/bin/activate"
+          python -m pip install dist/*.whl
+          python -m pip check
+          cd "$RUNNER_TEMP"
+          nybulah drivecode --out exported
+          python -c 'from xumer.drivecode import DriveCode; DriveCode.load("exported")'
       - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
 
   publish:
+    if: github.event_name == 'release'
     needs: build
     runs-on: ubuntu-latest
     environment: pypi

@@ -241,6 +241,25 @@ def test_seek_bounds_and_ids(media):
     no_stops(sim)
 
 
+def test_homed_position_survives_a_blank_disk_swap(media):
+    sim, drive = ram_rig(media, cylinder=37)
+    assert drive.sense()["track_register"] == 0
+    drive.motor(True)
+    steps, source = drive.estimate()
+    assert (steps, source) == (37, "id")
+    drive.home(steps)
+    drive.close()
+    assert sim.wd.cylinder == 37
+    sim.insert(MfmDisk({}))
+    with r1581.Mfm1581(drive.mon, sleep=lambda s: None, spinup_s=0) as blank:
+        blank.motor(True)
+        steps, source = blank.estimate()
+        assert (steps, source) == (37, "track_register")
+        blank.home(steps)
+        assert sim.wd.cylinder == 0
+    no_stops(sim)
+
+
 def test_read_sector_ram(media):
     sim, drive = ram_rig(media, cylinder=10)
     drive.motor(True)

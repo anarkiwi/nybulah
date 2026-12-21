@@ -331,7 +331,12 @@ ciasave:
         sta ciasave_
         lda CIA_CRB
         sta ciasave_ + 1
+.if PROTO = 5
+        ; Clear partial peer traffic by changing serial direction with timers stopped.
+        lda #CRX_LOAD | CRA_SPOUT       ; CRB selects timer A underflows
+.else
         lda #CRX_LOAD
+.endif
         sta CIA_CRA
         sta CIA_CRB
         ldx #3

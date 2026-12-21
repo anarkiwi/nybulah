@@ -138,7 +138,7 @@ open:
 .else
         lda CIA_CRA
         sta ciasave
-        lda #CRA_LOAD
+        lda #CRA_LOAD | CRA_SPOUT       ; spin discards partial peer bytes
         sta CIA_CRA
         lda CIA_TALO
         sta ciasave + 1

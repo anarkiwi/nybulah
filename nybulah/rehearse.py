@@ -24,7 +24,6 @@ from xumer.dos import CR
 
 from . import cli, ramprobe
 from .emurig import LAYOUT, Rig, blank
-from .nibbler import DOS_TRACK, PB_PHASE, VIA2PB
 from .xhost import Monitor
 
 FORMAT = "N0:REHEARSAL,RH"
@@ -94,21 +93,6 @@ def compare(got, want):
     return {"sectors_differ": data, "errors_differ": errors}
 
 
-def carry(old, new):
-    """Head, stepper phase and DOS's track ($22) of a 1541 or 1571 onto a new drive."""
-    if old.model == "1581":
-        return
-    new.halftrack = old.halftrack
-    new.poke(DOS_TRACK, old.read(DOS_TRACK, 1)[0])
-    phase = old.read(VIA2PB, 1)[0] & PB_PHASE
-    new.poke(VIA2PB, new.read(VIA2PB, 1)[0] & ~PB_PHASE | phase)
-
-
-def led(lead):
-    """The checklist's layout with unit lead first."""
-    return {lead: LAYOUT[lead]} | LAYOUT
-
-
 class Recorder:
     """Command-channel strings sent on a rig's bus, by device."""
 
@@ -134,31 +118,16 @@ class Recorder:
 class Rehearsal:
     """The checklist with its images and logs in workdir.
 
-    Each item runs on a rig led by the drive it times.
+    All items share the same running drives and bus.
     """
 
     def __init__(self, workdir, rig=None, expanded=EXPANDED):
-        self.expanded = tuple(expanded)
         self.workdir = pathlib.Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.recorder = Recorder()
-        self.rig = rig
+        self.rig = rig if rig is not None else Rig(LAYOUT, expanded=expanded)
+        self.recorder.watch(self.rig)
         self.records = []
-        if rig is not None:
-            self.recorder.watch(rig)
-
-    def lead(self, unit):
-        """The rig, rebuilt with unit leading: the drives start cold with their disks
-        and, on a 1541 or 1571, the head where it was (carry)."""
-        if self.rig is None or next(iter(self.rig.drives)) != unit:
-            old = self.rig
-            disks = {} if old is None else {u: d.disk() for u, d in old.drives.items()}
-            self.rig = Rig(led(unit), disks, self.expanded)
-            self.recorder.watch(self.rig)
-            if old is not None:
-                for u, drive in self.rig.drives.items():
-                    carry(old.drives[u], drive)
-        return self.rig
 
     def cli(self, *argv):
         """One nybulah command on a newly opened adapter; its return and stdout."""
@@ -172,19 +141,17 @@ class Rehearsal:
         items = items or list(ITEMS)
         emit = emit or (lambda line: print(line, flush=True))
         for name in tqdm(items, desc="rehearsal", unit="item", file=sys.stderr):
-            lead, step = ITEMS[name]
+            step = ITEMS[name]
             rec, t0 = {"item": name}, time.perf_counter()
-            emu0 = None
+            emu0 = self.rig.bus.t
             try:
-                emu0 = self.lead(lead).bus.t
                 rec |= {"result": "passed", "detail": step(self)}
             except NotEmulatable as err:
                 rec |= {"result": "not emulatable", "why": str(err)}
             except Exception as err:  # pylint: disable=broad-exception-caught
                 rec |= {"result": "failed", "error": f"{type(err).__name__}: {err}"}
             rec["seconds"] = round(time.perf_counter() - t0, 1)
-            if emu0 is not None:
-                rec["drive_seconds"] = round((self.rig.bus.t - emu0) * 1e-6, 1)
+            rec["drive_seconds"] = round((self.rig.bus.t - emu0) * 1e-6, 1)
             self.records.append(rec)
             emit(json.dumps(rec, default=str))
         return self.records
@@ -221,6 +188,7 @@ def format_disk(dev):
         status = result["summary"][str(dev)]["status"]
         require(result["ok"], f"device {dev}: {result['summary']}")
         rh.rig.bus.idle(SETTLE_US)
+        rh.rig.clock.now = rh.rig.due()
         held = rh.rig.bus.lines() & (CLK | DATA)
         if held:
             names = [n for n, b in (("CLK", CLK), ("DATA", DATA)) if held & b]
@@ -316,23 +284,23 @@ def image_item(kind):
 
 
 ITEMS = {
-    "format-10": (10, format_disk(10)),
-    "format-8": (8, format_disk(8)),
-    "format-9": (9, format_disk(9)),
-    "bus": (8, bus_steps),
-    "hwcheck-8": (8, hwcheck(8)),
-    "hwcheck-9": (9, hwcheck(9)),
-    "hwcheck-10": (10, hwcheck(10)),
-    "streamprobe-8": (8, probe("streamprobe", "--dev", 8)),
-    "syncprobe-8": (8, probe("syncprobe", "--dev", 8)),
-    "streamprobe-9": (9, probe("streamprobe", "--dev", 9)),
-    "monitor-8": (8, monitor(8)),
-    "monitor-9": (9, monitor(9)),
-    "monitor-10": (10, monitor(10)),
-    "chunk13": (8, chunk13),
-    "d64": (10, image_item(".d64")),
-    "d71": (8, image_item(".d71")),
-    "d81": (9, image_item(".d81")),
+    "format-10": format_disk(10),
+    "format-8": format_disk(8),
+    "format-9": format_disk(9),
+    "bus": bus_steps,
+    "hwcheck-8": hwcheck(8),
+    "hwcheck-9": hwcheck(9),
+    "hwcheck-10": hwcheck(10),
+    "streamprobe-8": probe("streamprobe", "--dev", 8),
+    "syncprobe-8": probe("syncprobe", "--dev", 8),
+    "streamprobe-9": probe("streamprobe", "--dev", 9),
+    "monitor-8": monitor(8),
+    "monitor-9": monitor(9),
+    "monitor-10": monitor(10),
+    "chunk13": chunk13,
+    "d64": image_item(".d64"),
+    "d71": image_item(".d71"),
+    "d81": image_item(".d81"),
 }
 
 

@@ -186,13 +186,15 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
 
     def close(self):
         """Motor off, the head back on the cylinder ``estimate`` found it on, the WD
-        track register, side select, motor and LED outputs as found."""
+        track register matching the homed position or restored if unhomed,
+        side select, motor and LED outputs as found."""
         if self._saved is None or not self.mon.running:
             return
         self.motor(False)
         if self.cylinder is not None and self.entry is not None:
             self.seek(self.entry)
-        self._call("settrk", arg=self._saved[1])
+        track = self._saved[1] if self.cylinder is None else self.cylinder
+        self._call("settrk", arg=track)
         pa = self.mon.read(CIA_PA, 1)[0]
         keep = PA_SIDE | PA_MOTOR | PA_LED
         self.mon.write(CIA_PA, bytes([pa & ~keep | self._saved[0] & keep]))
