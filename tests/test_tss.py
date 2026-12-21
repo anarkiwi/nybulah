@@ -9,7 +9,7 @@ from vagrant_moses.images.gcr import bits_per_revolution
 
 from nybulah import cli, streamprobe, tss
 from nybulah.monitor import drivecode
-from nybulah.nibbler import CODE_BASE, Capture, TrackError
+from nybulah.nibbler import CODE_BASE, PCR2, VIA2PB, Capture, TrackError
 from nybulah.simdisk import g64_media, log_bytes, media, sync_track, true_syncs
 
 # pylint: disable-next=wrong-import-order
@@ -67,10 +67,33 @@ def index_bounded(records, log, rpm):
         assert ((edge >= at - late) & (edge <= at)).any(), (at, late, edge)
 
 
-def check(records, log, cell):
-    """Every logged sync of two cells or more inside the pass is sensed, every
-    sensed width bounds the true one, stamps follow the log; returns the
-    sensed fraction of one-cell syncs."""
+def check_polling(trace, hits, missed, start, end):
+    """Each low poll sequence must produce a record. A missed multi-cell pulse
+    must fit between the preceding release and the first poll after its store."""
+    access = trace["access"]
+    begin, finish = access["cycle"][(access["addr"] == PCR2) & (access["write"] != 0)]
+    reads = access[(access["addr"] == VIA2PB) & (access["write"] == 0)]
+    polls = reads[(reads["cycle"] > begin) & (reads["cycle"] < finish)]
+    low = (polls["value"] & 0x80) == 0
+    release = np.flatnonzero(low[:-1] & ~low[1:]) + 1
+    assert len(release) == len(hits)
+    prev = np.searchsorted(hits, missed) - 1
+    cycles = polls["cycle"]
+    assert np.diff(cycles).max() <= tss.TAIL_BLIND
+    # In the sensor pass a single clock offset maps mechanism time to CPU
+    # cycles. Every release is bracketed by its last low and first high poll.
+    lower = np.max(cycles[release - 1] - end[hits])
+    upper = np.min(cycles[release] - end[hits])
+    if len(missed):
+        lower = max(lower, np.max(cycles[release[prev]] - start[missed]))
+        upper = min(upper, np.min(cycles[release[prev] + 1] - end[missed]))
+    assert lower < upper
+
+
+def check(records, trace, cell):
+    """Check the polling window, widths and stamps against the mechanism log.
+    Return the sensed fraction of one-cell syncs."""
+    log = trace["mech"]
     _, start, width, ones = logged(log)
     hits, _ = pair(records, log)
     _, est, lo, hi = records.pulses(cell)
@@ -78,7 +101,9 @@ def check(records, log, cell):
     assert (np.abs(est - width[hits]) <= (hi - lo) / 2).all()
     inside = np.arange(hits[0], hits[-1] + 1)
     missed = np.setdiff1d(inside, hits)
-    assert (ones[missed] == 10).all(), ones[missed]
+    check_polling(
+        trace, hits, missed[ones[missed] > 10], MHZ * start, MHZ * start + width
+    )
     assert (width[inside] >= cell * (ones[inside] - 9) - 1e-6).all()
     seen = records.seen[records.is_sync]
     dt = (seen[:-1] - seen[1:]) & 0xFFFF
@@ -99,7 +124,7 @@ def test_senses_every_dos_sync_and_the_index(g64, zone, rpm):
     rec = sensed.records
     assert sensed.status == 0 and len(rec.index) == 2
     assert (rec.kind[rec.is_sync] == tss.K_LONG).all()
-    check(rec, tr["mech"], cell_cycles(disk, 2 * track, rpm))
+    check(rec, tr, cell_cycles(disk, 2 * track, rpm))
     index_bounded(rec, tr["mech"], rpm)
     before, start, _, _ = logged(tr["mech"])
     later = int(np.argmin(np.abs(start - start[0] - 60e6 / rpm)))
@@ -111,8 +136,7 @@ def test_senses_every_dos_sync_and_the_index(g64, zone, rpm):
 @pytest.mark.parametrize("written", [FASTEST, 300.0])
 @pytest.mark.parametrize("seed", range(3))
 def test_short_syncs_at_the_fastest_zone(seed, written):
-    """Runs of 10 to 14 ones between 2 and 30 bytes at zone 3, 310 rpm: every
-    two-cell pulse is sensed, one-cell pulses often."""
+    """Exercise mixed widths and short gaps at the fastest rotation."""
     rng = np.random.default_rng(seed)
     runs = rng.choice([10, 11, 12, 14, 20, 40], 40).tolist()
     cells = int(round(bits_per_revolution(3, written)))
@@ -120,7 +144,7 @@ def test_short_syncs_at_the_fastest_zone(seed, written):
     tr, _, sensed = sense(disk, 2)
     rec = sensed.records
     assert sensed.status == 0
-    assert check(rec, tr["mech"], cell_cycles(disk, 2, FASTEST)) >= 0.3
+    assert check(rec, tr, cell_cycles(disk, 2, FASTEST)) >= 0.3
     index_bounded(rec, tr["mech"], FASTEST)
     kinds = np.bincount(rec.kind, minlength=7)
     assert kinds[1] > 0 and kinds[tss.K_LONG] > 0
@@ -133,9 +157,7 @@ def test_one_cell_pulses_are_mostly_sensed_at_every_zone():
         cells = int(round(bits_per_revolution(zone, 300.0)))
         disk = media({2 * track: sync_track(runs, cells, seed=zone)}, rpm=FASTEST)
         tr, _, sensed = sense(disk, 2 * track)
-        rates.append(
-            check(sensed.records, tr["mech"], cell_cycles(disk, 2 * track, FASTEST))
-        )
+        rates.append(check(sensed.records, tr, cell_cycles(disk, 2 * track, FASTEST)))
     assert min(rates) >= 0.5
 
 

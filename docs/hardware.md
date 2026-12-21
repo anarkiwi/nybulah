@@ -92,10 +92,14 @@ clock switch both ways), `chunk13` (no memory-read is sent with a count of
 13) and `d64`, `d71`, `d81` (read a known disk, write a random image to a
 blank one, re-read, compare data and error tables).
 
-The checklist requires every item to pass. Each device leads the bus for its
-own timing checks. Changing leaders starts the drives cold with their disks.
+The checklist requires every item to pass. DOS and timed transfers share the
+same native bus, including the other drives running their ROMs. Each target
+leads its timing checks. Changing leaders starts the drives cold with their
+disks because a follower can miss edges in a timed transfer.
 The 1541 and 1571 retain the head position, stepper phase and DOS track
-(`$22`). The 1571 formats in its default single-sided mode. The D71 checks
+(`$22`). Before a cold boot, the emulator aligns each GCR head to the nearest
+halftrack matching the VIA stepper phase. This models a seated head. The
+physical power-up alignment remains to be checked. The 1571 formats in its default single-sided mode. The D71 checks
 use double-sided images placed on the emulated disk.
 
 ## Bus sessions

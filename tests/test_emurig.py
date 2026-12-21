@@ -5,12 +5,14 @@ import struct
 
 import numpy as np
 import pytest
+from vagrant_moses.images.sector import header_tracks
 from xumer.constants import IEC, Lines, Op
 from xumer.errors import XumerError, XumerTimeout
 
-from nybulah import rehearse
+from nybulah import mfmstream, r1581, rehearse
 from nybulah.emurig import Rig
-from nybulah.nibbler import Nibbler
+from nybulah.nibbler import DOS_TRACK, Nibbler
+from nybulah.sim import VIA1
 from nybulah.xhost import Monitor
 
 UNIT = 10
@@ -127,6 +129,39 @@ def test_memory_write_command_reaches_dos(rig, adapter):
     assert bytes(rig.drives[UNIT].read(0x8100, 2)) == b"ok"
 
 
+def test_stream_overrun_with_dos_peers(dos_roms, monkeypatch):
+    image = rehearse.random_image(".d81", 5)
+    rig = Rig(
+        {9: "1581", 8: "1571", 10: "1541"},
+        {9: rehearse.medium(".d81", image)},
+        roms=dos_roms,
+    )
+    sim = rig.transfers[9].sim
+    stream = sim.srq2_stream
+    peer = rig.drives[10]
+
+    def overrun(size):
+        peer.set_trace(True)
+        raw = stream(size, packet_us=4096)
+        access = peer.take_trace()["access"]
+        peer.set_trace(False)
+        reads = access[(access["addr"] == VIA1) & (access["write"] == 0)]
+        assert np.any(reads["value"] & 0x80)
+        return raw
+
+    with contextlib.closing(rig.adapter()) as adapter:
+        with (
+            Monitor(adapter, 9, "1581") as mon,
+            r1581.Mfm1581(mon, sleep=lambda _: None, spinup_s=0) as drive,
+        ):
+            drive.motor(True)
+            monkeypatch.setattr(sim, "srq2_stream", overrun)
+            got = drive.stream([mfmstream.entry(mfmstream.OP_READ_TRACK, 0)])
+            assert got.adapter == "overrun" and got.diagnosis()["drive"] == "atn"
+        for dev in (8, 10):
+            assert adapter.dos.status(dev).code == 0
+
+
 def test_atn_during_the_monitor_exit_reaches_dos(dos_roms):
     rig = Rig({8: "1571"}, roms=dos_roms)
     with contextlib.closing(rig.adapter()) as adapter:
@@ -136,7 +171,7 @@ def test_atn_during_the_monitor_exit_reaches_dos(dos_roms):
 
 
 @pytest.mark.parametrize("model", ["1541", "1571"])
-@pytest.mark.parametrize("track", [17, 31])
+@pytest.mark.parametrize("track", [17, 18, 31])
 def test_dos_reads_after_a_capture_closes(dos_roms, model, track):
     """DOS keeps its motor's state in RAM ($3E, $20) and starts the motor only for a
     drive $3E does not name: after a DOS read the nibbler opens on a running motor,
@@ -152,5 +187,7 @@ def test_dos_reads_after_a_capture_closes(dos_roms, model, track):
             Monitor(adapter, 8, model) as mon,
             Nibbler(mon, model, spinup_s=0, sleep=lambda s: None) as nib,
         ):
-            nib.capture(2 * track)
+            capture = nib.capture(2 * track)
+            assert set(header_tracks(capture.bits())) == {track}
+        assert rig.drives[8].read(DOS_TRACK, 1)[0] == track
         assert bytes(adapter.dos.read_sector(8, 18, 1)) == want[1].tobytes()

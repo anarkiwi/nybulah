@@ -12,7 +12,7 @@
 ;   trk  track register for the command (restored at the end)
 ;   sec  sector register
 ;   rep  bits 6-0: times to run the entry (1-127); bit 7: sector + 1 each
-; TMO: timer B wraps (65536 us) a command or an index wait may take.
+; TMO counts timer B wraps allowed for a command or index wait.
 ; Returns A = the end code, or ST_NOGO when the host never asserted CLK;
 ; X = the entries started (commands issued and index waits), Y = the WD
 ; status at the return.
@@ -64,8 +64,7 @@ END_ATN  = $48
 ST_NOGO  = $FF
 F_TIMEOUT = $01
 QMASK    = $1F
-; xum1541 x_timing.h SRQ_STREAM_POLLS: the longest silence after a byte the
-; adapter waits through (firmware v14 or later; v12 and v13 waited 3.6 ms).
+; Maximum silence between bytes before the adapter times out.
 ADAPTER_GAP_US = 20000
 KEEP_PASSES = 256               ; kc wraps: a KEEP per 256 passes
 .assert KEEP_PASSES = 256, error, "kc counts down from 0"
@@ -79,6 +78,10 @@ BW_LONG = 120
 .assert (KEEP_PASSES + 2) * W0_LONG < ADAPTER_GAP_US * CPU_MHZ, error, "w0 keepalive"
 .assert (KEEP_PASSES + 2) * BW_LONG < ADAPTER_GAP_US * CPU_MHZ, error, "bwait keepalive"
 FORCE_WRAPS = 2                 ; mfm.inc WDIDLE's bound on busy after $D0
+; Each complete Y countdown takes at least 256 passes of 13 cycles.
+; The first countdown can start at any Y left by the shifter.
+ATN_MAX_US = 29624
+STOP_BATCHES = 2 + ATN_MAX_US * CPU_MHZ / (256 * 13)
 PB_CLKIN = $04
 STAMP_LO = 19                   ; write (or status read) -> timer B low read
 
@@ -401,8 +404,7 @@ py:     .res 1
 sm:     .res 1
 tmo:    .res 1                  ; wraps left of the timeout
 
-; Poll timer B: bit 15 changed is the new phase, a rise a wrap spent from
-; the timeout; Z set when it ran out, clear otherwise.
+; A rising timer B sign bit consumes a wrap. Z indicates timeout.
 tick:   lda CIA_TBHI
         eor phase
         bpl :+
@@ -584,11 +586,9 @@ stream: lda #0
         bne :+
         jsr tick
         bne :-
-        ldx issued
-        WDTEST
-        ldy WDSTAT
         lda #ST_NOGO
-        rts
+        pha
+        jmp reply
 :       lda CIA_PB
         ora #PB_FSDIR
         sta CIA_PB
@@ -603,13 +603,15 @@ stream: lda #0
         jmp next
 
 ; Flush the queue with the WD idle, then the entry again or the next one.
-nextcmd:
-        lda qhead
+flush:  lda qhead
         cmp qtail
         beq :+
         jsr plain
-        jmp nextcmd
-:       lda rep
+        jmp flush
+:       rts
+nextcmd:
+        jsr flush
+        lda rep
         bne again
         lda lp
         clc
@@ -661,12 +663,8 @@ done:   lda #M_END
 ; is released holds DATA through its own gate until reset.
 finish: pha
         jsr put
-:       lda qhead
-        cmp qtail
-        beq :+
-        jsr plain
-        jmp :-
-:       ldy #0
+        jsr flush
+        ldy #0
 :       lda CIA_ICR
         and #ICR_SP
         bne :+
@@ -677,13 +675,18 @@ finish: pha
         lda CIA_PB
         and #<~(PB_FSDIR | PB_CLK)
         sta CIA_PB
+        ldx #STOP_BATCHES
 :       lda CIA_PB
         and #PB_ATN | PB_DATA_IN
+        beq :+
+        dey
         bne :-
-        lda trksave
+        dex
+        bne :-
+:       lda trksave
         WDTEST
         sta WDTRK
-        ldx issued
+reply:  ldx issued
         WDTEST
         ldy WDSTAT
         pla

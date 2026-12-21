@@ -16,6 +16,7 @@ from xumer.fake import MODEL_OPS, FakeApp, FakeBackend, FakeBoard, Outcome
 from xumer.fakebus import FakeIec
 from xumer.models import FakeClock
 
+from .nibbler import PB_PHASE, PHASE_NUDGE, PHASE_OFFSET, VIA2PB
 from .sim import EXPANSION, Bus
 from .simmodel import TimedDrive
 from .simsrq import SimSRQ
@@ -174,10 +175,18 @@ class Rig:  # pylint: disable=too-many-instance-attributes
             )
             for unit, model in layout.items()
         }
+        # Align the initial head with the stepper inputs before DOS drives them.
+        for drive in self.drives.values():
+            if drive.model != "1581":
+                phase = drive.read(VIA2PB, 1)[0] & PB_PHASE
+                drive.halftrack += PHASE_NUDGE[
+                    (phase - drive.halftrack - PHASE_OFFSET) & PB_PHASE
+                ]
         self.models = dict(layout)
         self.bus = EmuBus(self.drives)
         self.timing = self.bus.timing
-        self.transfers = {unit: self._transfer(unit) for unit in self.drives}
+        wires = Bus(self.bus.bus)
+        self.transfers = {unit: self._transfer(unit, wires) for unit in self.drives}
         self.clock = FakeClock()
         self.origin = self.clock.now
         self.active = None
@@ -203,13 +212,12 @@ class Rig:  # pylint: disable=too-many-instance-attributes
                 return
         raise BusError("no_device", f"units {sorted(waiting)} did not boot")
 
-    def _transfer(self, unit):
+    def _transfer(self, unit, wires):
         drive, model = self.drives[unit], self.models[unit]
-        kw = {"bus": Bus([drive])}
         if model == "1541":
-            sim = SimX(drive, unit, **kw)
+            sim = SimX(drive, unit, bus=wires)
         else:
-            sim = SimSRQ(drive, unit, streaming=True, **kw)
+            sim = SimSRQ(drive, unit, streaming=True, bus=wires)
         return Transfer(drive, sim, TimedDrive(sim, FakeIec()))
 
     def snapshot(self):
