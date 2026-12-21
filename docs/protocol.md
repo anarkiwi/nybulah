@@ -5,198 +5,18 @@ The hardware client opens xumer with raw lines enabled. It uses XB
 share [xumer's monitor protocol](https://github.com/anarkiwi/xumer/blob/main/docs/spec/drivecode.md).
 Nybulah loads the same segments in memory that `nybulah drivecode`
 exports. Its session manages idle restarts and resets the drive if a
-transfer fails while DOS zero page is in use. The older transport
-descriptions document drive timing and simulation fixtures.
+transfer fails while DOS zero page is in use.
 
-## Per-byte X reference
+## 1541 XB
 
-X moves bytes between a ZoomFloppy (xum1541 firmware v9+) and drive code in a
-1541/1571 over CLK and DATA only. Firmware v10 adds burst X (below), which the
-host uses whenever plugin and firmware offer it; this section describes the v9
-per-byte form it falls back to. ATN is never touched, so DOS drives that
-share the bus stay idle (they only react to ATN). The drive is the timing
-master: its code runs a fixed, branch-free schedule after a SYNC edge, and the
-16 MHz adapter, which can time edges to a fraction of a microsecond, samples or
-drives the lines at offsets derived from that schedule.
+The 1541 uses CLK and DATA for pairs of bits. Each burst of up to 64 bytes
+starts with a go/SYNC handshake. After SYNC, the drive runs a branch-free
+loop and the adapter follows its schedule with interrupts masked.
 
-Sources: drive side `drive/proto_x.inc` (assembled into `monitor_s3.bin`),
-reference model `nybulah/simx.py`, host helper `nybulah/fastx.py`; adapter
-side `xum1541/x.c` and the plugin's `opencbm_plugin_x[2]_read_n/_write_n`.
-
-In the co-simulation the adapter's burst loops (burst X, SRQ and the stream,
-each with its go and SYNC header) run as vagrant-moses host programs
-(`nybulah/adapterprog.py`): one table per byte in whole adapter clocks from
-the SYNC detection, so a crystal error is a clock rate, a fault a flipped
-byte bit and a SYNC slice a bounded wait looped from Python. Samples and
-line changes never precede the detection. Each table is prepared once per
-transfer shape. The stream runs in calls up to the first byte that may be
-truncated, or that may overrun the IN banks when a packet can outlast 16
-bytes; every byte goes to the endpoint at its detection time. A missing
-byte fails at the last poll made for it. `tests/adapterref.py` steps the
-same loops poll by poll as the reference they are tested against.
-
-## Lines and idle state
-
-| Line | Idle | Use |
-|---|---|---|
-| ATN | released | unused |
-| DATA | released | host "go"; data bit A of each pair |
-| CLK | released | drive SYNC; data bit B of each pair |
-
-The monitor's VIA1 writes never set ATNA (PB4): with ATN released that would
-pull DATA through the auto-acknowledge gate.
-
-## Session
-
-```
-start  host: M-W monitor_s3, M-E; release ATN/CLK/DATA
-       drive: assert CLK (a DOS drive never asserts CLK alone)
-       host: wait CLK, assert DATA;  drive: release CLK
-       host: wait CLK released, release DATA;  drive: wait DATA released -> idle
-stop   host sends 'Q'; drive asserts CLK; host asserts DATA;
-       drive releases everything and returns to DOS; host releases DATA
-```
-
-Monitor commands ('R', 'W', 'J', 'Q') travel as X bytes. Block transfers use
-'J' on the `xread`/`xwrite` entries, located after the `NYBX` tag in the binary
-(`xparm` = tag + 4: addr, len little endian; `xread` = xparm + 4; `xwrite` =
-xparm + 10):
-
-```
-read:  W xparm 4 addr len | J xread  -> len data bytes, then A=s1 X=s2 Y
-write: W xparm 4 addr len | J xwrite | len data bytes -> A=s1 X=s2 Y
-```
-
-`Monitor(cbm, dev, "s3")` drives all of this through `fastx.XLink`, its S3
-link: `read`/`write` move at most 4 KiB per block, compare (s1, s2) with
-`fastx.xsum` and repeat a block whose check fails; transport errors surface
-like S1/S2 (`RECOVERABLE`), and a command the drive takes none of raises
-`HandshakeTimeout("drive left the monitor")`, since the X idle bus has no
-line that shows the drive is still there. The link sets the adapter's I/O
-timeout to the drive's 10 s idle window.
-
-Block check, per byte b: `s1 = s1 + b` (carry c out), `s2 = s2 + s1 + c`,
-both mod 256, starting at 0.
-
-## Byte cycle
-
-```
-host:  assert DATA (go) ........ (read: release DATA at SYNC+0.125us)
-drive:  poll DATA ---> SYNC: assert CLK at t=0 (<=18 cycles after reading go)
-drive -> host (read):   P0..P3 written at fixed cycles, then REL (release)
-host  -> drive (write): drive releases CLK at t=6, then reads P0..P3
-```
-
-The adapter asserts go only when it can take (read) or supply (write) a byte
-and has interrupts masked; it then waits for CLK released followed by CLK
-asserted. If no SYNC arrives within a slice (65536 polls, about 24.6 ms) it
-withdraws go and keeps watching CLK for 32 drive cycles (the longest path from
-the drive's go read to its SYNC write is 18 cycles, via `jsr xgo`), so a drive that saw go just before the withdrawal is still
-served. Otherwise it services USB/TimerWorker and retries; the firmware I/O
-timeout bounds the whole wait.
-
-### Pair encoding
-
-| Slot | read (drive -> host) DATA, CLK | write (host -> drive) DATA, CLK |
-|---|---|---|
-| P0 | b1, b3 | b0, b2 |
-| P1 | b5, b7 | b1, b3 |
-| P2 | b0, b2 | b4, b6 |
-| P3 | b4, b6 | b5, b7 |
-
-Read pairs come from `b & $AA`, `>> 4`, `(b & $55) << 1`, `>> 4`, which never
-set bit 4. Write pairs let the drive rebuild the byte as
-`((s1 << 1 | s0) & $0F) | (s3 << 1 | s2) << 4` from raw port reads.
-
-### Drive schedule (drive cycles after the SYNC write)
-
-| | P0 | P1 | P2 | P3 | REL |
-|---|---|---|---|---|---|
-| read: port write | 13 | 25 | 35 | 47 | >= 57 (57 sendbyte, 71 sendblk) |
-| write: port read | 12 | 21 | 34 | 43 | (CLK released at 6) |
-
-Port accesses happen in the last cycle of `sta/lda $1800`; no timed section
-contains a page-crossing operand, so every count is exact. The tests trace
-these offsets from the assembled code (`test_drive_schedule_matches_timing_table`).
-
-## Adapter offsets and margins
-
-Budgets: released line reads released within R = 1 us (twice the 0.5 us
-settling noted in `board-zoomfloppy.h`); SYNC poll loop P = 6 clocks
-(0.375 us); input synchroniser S = 1 clock; drive port sampling V = half a
-drive cycle. Asserting a line is taken as immediate.
-
-- read sample k (after detection): `((w_k + w_k+1) * cyc + R - P) / 2`,
-  slack each side `((w_k+1 - w_k) * cyc - R - P) / 2`
-- write change k: `((r_k + r_k+1) * cyc - P - R) / 2 - S`,
-  slack `((r_k+1 - r_k) * cyc - 2V - P - R) / 2`; P0 is output at detection
-  (slack `(r_0 - 6) * cyc - V - R`); final release at `(r_3 + 4) * cyc`
-
-| | 1 MHz (us) | 1 MHz (clocks) | 2 MHz (us) | 2 MHz (clocks) |
-|---|---|---|---|---|
-| read samples | 19.31 30.31 41.31 52.31 | 309 485 661 837 | 9.81 15.31 20.81 26.31 | 157 245 333 421 |
-| read slack | 5.31 4.31 5.31 4.31 | | 2.31 1.81 2.31 1.81 | |
-| write changes | 0.25 15.75 26.75 37.75 47 | 4 252 428 604 752 | 0.25 7.5 13 18.5 23.5 | 4 120 208 296 376 |
-| write slack | 4.5 3.31 5.31 3.31 | | 1.75 1.31 2.31 1.31 | |
-
-`python -m nybulah.simx` prints this table from `Timing`; the firmware
-computes the same clocks with `X_SAMPLE`/`X_CHANGE` in `x.c`, and
-`xum1541/misc/x_timing.py` steps the compiled routines from each detecting
-`sbic` to confirm them. Crystal drift (two 100 ppm parts) over one byte is
-under 0.02 us. In the co-simulation transfers survive a skew of 0.95x the
-smallest slack with R at its budget and V jitter, and fail beyond the largest
-slack plus P, 2V and R (`test_margins_*`, `test_violating_margins_corrupts`).
-
-## Adapter command
-
-`XUM1541_READ`/`XUM1541_WRITE` with protocol `XUM1541_X` (12 << 4), flag
-`XUM_X_2MHZ` for a 1571 running at 2 MHz. After the data phase (short on error)
-the firmware always sends a status block: `XUM1541_IO_READY` or
-`XUM1541_IO_ERROR` and the 16-bit count moved. Capability bit
-`XUM1541_CAP_X` (0x20) in the INIT reply; the plugin refuses X below firmware
-version 9.
-
-## Recovery
-
-| Event | Drive | Adapter | Host |
-|---|---|---|---|
-| host stops (USB stall, unplug) | WAIT watchdog returns to DOS after 1 s without progress | go is released whenever it is not serving a byte | next session restarts the monitor |
-| drive stops | completes nothing, stays in DOS or crashed | slices expire, I/O timeout -> IO_ERROR, lines released | XLink restarts (reset + upload) |
-| bit error | check differs | none | XLink repeats the block |
-| adapter wedged | watchdog | `XUM1541_ABORT` unwinds, FIFOs reset | plugin `xum1541_resync()` |
-
-## Throughput
-
-Drive cycles per byte in steady state (co-simulation, `test_block_throughput`;
-block loops restart the watchdog every byte, and a taken branch that crosses a
-page adds a cycle depending on code layout) and the resulting rate:
-
-| Path | cycles/byte | 1 MHz | 2 MHz (1571) |
-|---|---|---|---|
-| X block read (`sendblk`) | 107 | 9.3 KB/s | 18.7 KB/s |
-| X block write (`recvblk`) | 120 | 8.3 KB/s | 16.7 KB/s |
-| X monitor 'R'/'W' per byte | 148 / 151 | 6.8 / 6.6 KB/s | |
-| S2 monitor (drive-bound only) | 271 / 328 | <= 3.7 KB/s | ATN: single drive only |
-| S1 monitor (drive-bound only) | 597 / 671 | <= 1.7 KB/s | |
-| M-R (measured) | | 0.46 KB/s | |
-
-S1/S2 figures exclude the adapter's own per-bit delays, so they are upper
-bounds. Each 4 KiB block adds about 16 monitor bytes and three USB
-round trips (a few ms), under 2 % at 1 MHz. The adapter's USB work happens
-between bytes while go is released, so it never stretches a timed window.
-
-## Burst X (firmware v10)
-
-Burst X keeps the X lines, idle state, session handshakes and recovery, but pays
-one go/SYNC per burst of up to 64 bytes instead of per byte: after SYNC the
-drive runs a branch-free loop with a fixed cycle count per byte and the adapter
-follows that schedule open-loop, interrupts masked, until the burst ends.
-
-Sources: `drive/proto_xb.inc` (`monitor_xb.bin`), `nybulah/simx.py`
-(`BurstTiming`, `xb_read`/`xb_write`), `nybulah/fastx.py` (`XBLink`);
-adapter `xum1541/x.c` (`xb_rx`/`xb_tx`), plugin
-`opencbm_plugin_xb[2]_read_n/_write_n` (`XUM1541_X | XUM_X_BURST`, `XUM_X_2MHZ`
-for a 1571 at 2 MHz; -1 below firmware 10).
+The drive runs `monitor_xb.bin` from `drive/proto_xb.inc`. The emulator
+uses `nybulah.simx.BurstTiming` and `nybulah.fastx.XBLink`. See the
+[xumer transport specification](https://github.com/anarkiwi/xumer/blob/v0.1.0/docs/spec/transports.md)
+for line states, opening and closing handshakes and recovery.
 
 ### Bursts
 
@@ -206,8 +26,7 @@ fixed point of its loop); the drive ends its bursts at 64-byte aligned
 addresses. The host therefore moves the head of a block whose address is not
 aligned in a transfer of its own. Before a burst the adapter waits until both
 IN banks are free (read) or the burst's bytes are buffered (write), so the bus
-never waits on USB; it then asserts go, detects SYNC as in v9 (slices, retract,
-grace) and runs the burst.
+never waits on USB. The adapter asserts go, detects SYNC and runs the burst.
 
 ### Drive schedule (drive cycles after the SYNC write; byte i adds i periods)
 
@@ -225,27 +44,19 @@ exact; `test_drive_schedule_matches_timing_table` traces them.
 
 ### Adapter offsets (clocks from the detecting poll, byte i adds i periods)
 
-Same budgets and formulas as v9 (`X_SAMPLE`, `X_CHANGE`); P0 of the first
-written byte goes out at detection, P0 of each later byte midway between the
-previous byte's last read and its first.
+The first write starts at detection. Subsequent bytes start midway between
+the last read of one byte and the first read of the next.
 
-| | 1 MHz (16 clocks/cycle) | 2 MHz (8 clocks/cycle) |
-|---|---|---|
-| read samples, period | 325 613 901 1093, 1072 | 165 309 453 549, 536 |
-| write changes (P0 first, P1-P3, next P0, release) | 4 244 388 532 804 672, 832 | 4 116 188 260 396 336, 416 |
-| smallest slack, read / write | 5.31 / 2.81 us | 2.31 / 1.06 us |
-| with 200 ppm over a 64-byte burst | 4.45 / 2.15 us | 1.88 / 0.73 us |
+| 1541 at 1 MHz | Adapter clocks |
+|---|---|
+| read samples, period | 325 613 901 1093, 1072 |
+| write changes (P0 first, P1-P3, next P0, release), period | 4 244 388 532 804 672, 832 |
 
-`python -m nybulah.simx` prints these from `BurstTiming`; `xum1541/misc/x_timing.py`
-steps the compiled burst routines (three bytes, bank switch included) against
-the same `X_SAMPLE`/`X_CHANGE` values. The co-simulation passes at 0.95x the
-smallest slack with R at its budget and drive sampling jitter, and at
-+-200 ppm, and fails beyond the largest slack plus P, 2V and R or at the drift
-that moves the last byte that far (`tests/test_proto_xb.py`).
-
+`python -m nybulah.simx` calculates the timing and margins. The tests in
+`tests/test_proto_xb.py` check sampling jitter, drift and USB bank boundaries.
 ### Monitor commands
 
-`monitor_xb.bin` replaces the byte commands with 5-byte command bursts
+`monitor_xb.bin` receives 5-byte command bursts
 `addr len op` (little endian) received into zero page `$30-$34`:
 
 ```
@@ -255,65 +66,23 @@ that moves the last byte that far (`tests/test_proto_xb.py`).
 'Q'           exit handshake, return to DOS
 ```
 
-A truncated command burst leaves op 0, which the drive ignores. The check is
-the v9 one over command and data, except that the send loop enters each update
+A truncated command burst leaves op 0, which the drive ignores.
+The block check covers command and data. The send loop enters each update
 with carry = bit 3 of the byte (`xumer.monitor.block_check`); blocks are up to 8 KiB and
 repeated on a mismatch. Zero page `$30-$36` is saved and restored.
 
 ### Throughput
 
-| Path | cycles/byte | 1 MHz | 2 MHz (1571) |
-|---|---|---|---|
-| burst read (67 + about 165 per burst) | 69.6 | 14.4 KB/s | 28.8 KB/s |
-| burst write (52 + about 165 per burst) | 54.6 | 18.3 KB/s | 36.7 KB/s |
+The drive sends one byte per 67 cycles and receives one per 52 cycles.
+With handshake overhead, full 64-byte bursts give approximately
+14.4 KB/s read and 18.3 KB/s write at 1 MHz.
 
-Co-simulation, drive-bound; the same model gives the per-byte X rates within
-1 % of the hardware measurements.
+## 1571 SRQ fast serial (s4)
 
-### Design constraints
-
-| | send | receive |
-|---|---|---|
-| loop (cycles) | fetch 4, `tax` 2, P0 6, P1 12, check 14, P2 10, P3 12, loop 7 | 4 port reads 16, shifts 10, `iny` 2, `eor #kk` 2, store 5, check 12, loop 5 |
-| per byte | 67 | 52 |
-
-- **Burst length.** USB bounds it, not drift: the ATmega32U2 has 32-byte
-  double-banked bulk endpoints (176 bytes of endpoint RAM), so 64 bytes is the
-  most the adapter can buffer without stalling the bus. Two ±100 ppm crystals
-  move the last byte of a 64-byte burst by at most 0.86 / 0.43 us (read,
-  1 / 2 MHz) and 0.66 / 0.33 us (write). The per-burst bookkeeping, watchdog
-  restart, go poll and SYNC cost about 165 cycles, 2.6 per byte.
-- **No lookup tables.** Pair tables would give a 41-cycle send loop but need
-  1 KB: base RAM holds track code (`$0300-$04FF`), the monitor
-  (`$0500-$07FF`) and DOS, the expansion the capture buffer. A single
-  256-byte table saves 4 cycles but needs the monitor under 503 bytes (it is
-  564); nibble tables cost more in index splitting than the shifts they
-  replace. The block check stays in the loop (14 cycles, zero page, the
-  loop's own carry part of the check); a separate pass would cost 21.
-- **Tightest windows.** The write windows between the 8-cycle read pairs;
-  widening them to 10 cycles would cost 4 cycles per byte (7 %) for 0.5 us at
-  2 MHz.
-- **USB.** A block is three plugin calls (command, data, 3-byte reply); with
-  8 KiB blocks this is under 1.5 % of a block at 2 MHz.
-- **Compatibility.** Firmware v10 is 16406 bytes of flash. A plugin older
-  than v10 refuses v10 firmware; the v10 plugin falls back to per-byte X on
-  older firmware, and nybulah uses burst X only when the plugin's `xb` entry
-  points answer.
-
-## 1571 SRQ fast serial (s4, firmware v11)
-
-s4 moves the burst X commands and blocks over the 1571's 6526 shift register
-instead of CLK/DATA pairs. It needs a 1571 (a 1541 has no CIA; `Monitor`
-refuses s4 there) and firmware v11; with older firmware `Monitor(..., "s4")`
-warns and falls back to s3.
-
-Sources: drive side `drive/proto_srq.inc` (`monitor_s4.bin`, command loop
-`drive/burst.inc` shared with burst X), adapter model `nybulah/simsrq.py`
-(`SrqTiming`, `SimSRQ`), host link `fastx.SrqLink`; adapter `xum1541/x.c`
-(`srq_rx`/`srq_tx`), schedule `xum1541/x_timing.h`, plugin
-`opencbm_plugin_srq[2]_read_n/_write_n` (`XUM1541_X | XUM_X_SRQ`, capability
-`XUM1541_CAP_SRQ`, -1 below firmware 11).
-
+The 1571 uses its 6526 shift register to carry command bursts and blocks.
+The drive runs `monitor_s4.bin` from `drive/proto_srq.inc` and shares the
+command loop in `drive/burst.inc` with XB. The emulator uses
+`nybulah.simsrq.SimSRQ` and `nybulah.fastx.SrqLink`.
 ### Hardware
 
 - Memory map (1571 service manual PN-314002-04, Oct 1986, p. 3): VIA1 (U9)
@@ -327,7 +96,7 @@ Sources: drive side `drive/proto_srq.inc` (`monitor_s4.bin`, command loop
   Its `spout` sets PA1 before CRA bit 6 and `spinp` clears CRA bit 6 before
   PA1, so CNT/SP never drive the bus in input mode; proto_srq.inc keeps that
   order. Levels are non-inverting: SP = 1 leaves DATA released, CNT low pulls
-  SRQ (as the xum1541's `iec_srq_read/write` read and drive them).
+  SRQ.
 - 6526 (MOS datasheet, serial port, ICR and CRA): in output mode timer A
   clocks the port, one bit per two underflows, at most phi2/4; an SDR byte
   loads into the shift register at the next CNT pulse and goes out MSB
@@ -354,8 +123,8 @@ Sources: drive side `drive/proto_srq.inc` (`monitor_s4.bin`, command loop
 
 ### Session and commands
 
-Open/close and the 5-byte command bursts are those of burst X
-([Burst X](#burst-x-firmware-v10)); the block check is `fastx.xsum` over
+The opening and closing handshakes and 5-byte commands match
+[1541 XB](#1541-xb). The block check uses `xumer.monitor.block_check` over
 command and data in both directions. On entry the drive saves CRA, the timer A
 latch and VIA1 port A. Both SRQ monitors select serial output while timer
 A is stopped and return to input before the first command. The direction
@@ -377,14 +146,12 @@ A byte written to SDR before the shifter has finished follows the previous
 one without a gap, which the adapter cannot frame, so the period must exceed
 the time F from a write to the end of its byte. The 6526 datasheet does not
 give F; the CIA model puts it at 31 + d cycles (an underflow, the start delay
-d, 30 to the 8th rise). On a 1571 32 < F <= 39 (`drive/ciaprobe.s` measures
-the ICR flag 34 cycles after the write on both timer phases), and
+d, 30 to the 8th rise). On a 1571 32 < F <= 39 and
 `SR_PERIOD` = 40. With an even period
 every byte starts on the same timer phase, so the gap from a byte's last rise
 to the next first fall is `SR_PERIOD` - 30 = 10 cycles whatever d is, inside
 the adapter's [7, 14]. The adapter times every byte from its own first fall,
-so drift does not accumulate. `drive/ciaprobe.s` measures F to the cycle per
-timer phase (`tools/xprobe.py --cia`); `tests/test_proto_srq.py` runs every
+so drift does not accumulate. `tests/test_proto_srq.py` runs every
 d the bound allows and shows the next d failing the block check.
 
 Adapter clocks from the detecting poll (`SRQ_SAMPLE`, `SRQ_START`,
@@ -445,7 +212,7 @@ error and the bytes so far, lines released.
 
 Co-simulation of 8 KiB blocks, drive-bound as for burst X (`tools/srq_rate.py`
 prints the read column per CIA start delay); measured on hardware with
-firmware v12 ([hardware.md](hardware.md#expected-results)). Writes are
+firmware v12. Writes are
 bounded by the line release budget (2R per bit) at 2 MHz and gain little
 there.
 
@@ -458,7 +225,7 @@ burst (0.35 us per byte): before a burst both IN banks must be empty, so the
 previous burst's second 32-byte packet, about 30 us of full-speed bus time,
 has to reach the host first, partly overlapping the adapter's turnaround.
 These terms predict 46.2 KB/s at 2 MHz and 23.3 KB/s at 1 MHz for 8 KiB
-blocks; `tools/xprobe.py --sweep --fast` measures 21.40 us per byte and
+blocks; `tools/xprobe.py --dev 8 --protocol s4 --base 0x6000 --sweep --fast` measures 21.40 us per byte and
 1.08 ms per block at 2 MHz. `bench.sweep` fitted to the adapter's clock in
 co-simulation gives the drive-bound t (`test_sweep_fits_the_drive_bound_rate`).
 
@@ -786,27 +553,22 @@ byte counts and stamps follow the mechanism log exactly, index records are a
 revolution apart, the sensed syncs land on the stream's true positions, and
 the full, killer, timeout and 1 MHz ends return their status.
 
-## 1581 (monitor_*_1581, firmware v10-v12 unchanged)
+## 1581 SRQ
 
-The 1581 speaks the same transports at 2 MHz with the adapter's 2 MHz timings (`x2`
-is not built: burst X `xb2`, `srq2`, `srq2_stream`), so no firmware change is
-needed. Its serial bus sits on the 8520 CIA's port B at `$4001` with the 1541's bit
+The 1581 uses SRQ and SRQ streaming at 2 MHz. Its serial bus sits
+on the 8520 CIA's port B at `$4001` with the 1541's bit
 values (PB0 DATA in, PB1 DATA out, PB2 CLK in, PB3 CLK out, PB4 ATN acknowledge,
 PB7 ATN in), and the shift register reaches SRQ/DATA through a 74LS241 and 7407s
 turned by PB5 (1581 service manual PN-314982-01, schematic 252380 sheet 3; DOS
 `iodef.src`). Every timed loop keeps its instruction sequence, so the drive
 schedules above hold cycle for cycle.
 
-Sources: `drive/monitor.s` and the `proto_*.inc` files built with `-D M1581=1`
-(`monitor_s1_1581`, `monitor_s2_1581`, `monitor_xb_1581`, `monitor_s4_1581`),
-`drive/ciaprobe.s` (`ciaprobe_1581`), host `Monitor` (model from `cbm_identify`, type
-3), `fastx.XBLink`/`SrqLink`.
+The 1581 runs `monitor_s4_1581.bin` with the CIA definitions in `drive/monitor.s`.
 
 | | 1571 | 1581 |
 |---|---|---|
 | IEC port | VIA1 PB `$1800` | CIA PB `$4001` |
 | ATN acknowledge | XOR: pulls DATA unless PB4 = ATN in | NAND (U7): pulls DATA iff PB4 = 1 and ATN asserted |
-| S2's ATNA under ATN | PB4 = 1 | PB4 = 0 (`ACK_HELD`) |
 | fast serial drivers | VIA1 PA1 | CIA PB5 |
 | entering output mode | CRA bit 6 | CRA out, in, out (DOS `patch.src` spout_patch) |
 | watchdog | VIA1 T1 free-run, IFR bit 6 | CIA timer B counting timer A underflows, ICR bit 7 |
@@ -823,14 +585,8 @@ Entry saves CRA, CRB and both timer latches (stopped and force-loaded counters r
 back); every exit puts the shift register in input mode before the drivers turn in,
 restores the timers and reads ICR.
 
-The per-byte X monitor does not fit beside the CIA code (`$0500-$07FF`); on a 1581
-`s3` is burst X (firmware v10). The monitor is at most `$0290` bytes, so the 1581
-drive code can use `$0782-$09FF` as well as `$0300-$04FF`.
-
-`ciaprobe_1581` measures the 8520's SDR-write-to-ICR-flag latency exactly as on the
-1571 (`tools/xprobe.py --cia`); the 40-cycle send period needs it at 39 or less, as
-the 1571's 6526 shows (34).
-
+The SRQ monitor leaves the second drive code window available above
+the monitor. See `tests/test_r1581.py` for the memory layout checks.
 ## 1581 capture and streaming (drive/mfm.s, drive/mfmstream.s)
 
 The WD177x at `$6000-$6003` runs from 8 MHz, exactly four of its clocks per CPU
@@ -868,12 +624,8 @@ straight to the shift register; metadata (CLK asserted) carries a record per com
 six-bit chunks `%dddddd01`), index stamps (`$1C`), keepalives (`$14`, every 256
 passes of a wait loop: before a command's first DRQ, for an index edge, and for
 busy to clear after a force interrupt or Seek; the passes are counted from a counter the stream clears at entry, not timed by timer
-B, and 256 of the longest pass fit in the adapter's 20 ms wait for the next byte) and the v12
-END family. `nybulah.mfmstream.MfmStream` parses it. The keepalive interval
-needs firmware v14: v12 and v13 timed out 3.6 ms after a byte, so every 1581
-stream ended after START (`drive/sdrgap.s` measures an adapter's gap on either
-drive; see [vice.md](vice.md), "1581 stream: the early KEEP and the 8520").
-
+B, and 256 of the longest pass fit in the adapter's 20 ms wait for the next byte)
+and END records. `nybulah.mfmstream.MfmStream` parses them.
 Cycle tables (t = 0 at an SDR write, from the code):
 
 | path | status reads | data register read | next SDR write |

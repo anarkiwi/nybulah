@@ -3,12 +3,13 @@ import json
 from simtool import sim_tool
 
 from nybulah import hwcheck
-from nybulah.sim import Bus, make
-from nybulah.simhost import SimCBM
+from nybulah.sim import make
+from nybulah.link import WATCHDOG_IDLE_S
+from nybulah import simsrq, simx
 
 
 def two_drives():
-    cbm = SimCBM(make("1571"), dev=8, bus=Bus())
+    cbm = simsrq.make(dev=8)
     cbm.attach(10, make(unit=10))
     return cbm
 
@@ -24,21 +25,13 @@ def run(cbm, tmp_path, *extra):
 
 
 def test_session_covers_both_models_and_absent_drive(tmp_path):
-    summary, lines = run(
-        two_drives(), tmp_path, "--devs", "8", "10", "9", "--proto", "s3"
-    )
+    summary, lines = run(two_drives(), tmp_path, "--devs", "8", "10", "9")
     s8, s10, s9 = summary["8"], summary["10"], summary["9"]
     assert s8["model"] == "1571" and s8["ram"] == [[0x6000, 0x8000]]
     assert s10["model"] == "1541" and s10["ram"] == [[0x8000, 0xA000]]
-    for s, base in ((s8, 0x6000), (s10, 0x8000)):
-        assert s["bench_s1"]["errors"] == 0 and s["bench_s1"]["addr"] == base
-        assert (
-            s["alias_s1"] == [] and s["failed"] == [] and s["skipped"] == ["bench_s3"]
-        )
-    assert s9["failed"] == ["identify", "ramprobe"] and s9["skipped"] == [
-        "bench_s1",
-        "bench_s3",
-    ]
+    assert s8["bench_s4"]["errors"] == 0 and s8["alias_s4"] == []
+    assert s10["skipped"] == ["bench_s3"]
+    assert s9["failed"] == ["identify", "ramprobe"]
     assert any("recover_error" in r for r in lines if r.get("dev") == 9)
 
 
@@ -46,23 +39,16 @@ def test_failed_transfer_recovers_and_continues(tmp_path):
     cbm = two_drives()
     cbm.unplug(3)
     summary, lines = run(cbm, tmp_path, "--devs", "8", "10")
-    assert summary["8"]["failed"] == ["bench_s1"] and summary["8"]["alias_s1"]
+    assert summary["8"]["failed"] == ["bench_s4"] and summary["8"]["alias_s4"]
     (bad,) = [r for r in lines if r.get("ok") is False]
-    assert bad["recovered"].startswith("73,") and "HostGone" in bad["error"]
-    assert summary["10"]["failed"] == [] and summary["10"]["bench_s1"]["errors"] == 0
-
-
-def test_s2_session(tmp_path):
-    summary, _ = run(SimCBM(make(unit=10), dev=10), tmp_path, "--devs", "10", "--s2")
-    assert summary["10"]["bench_s2"]["errors"] == 0 and "bench_s1" not in summary["10"]
+    assert (
+        bad["recovered"].startswith("73,") and "drive left the monitor" in bad["error"]
+    )
+    assert summary["10"]["failed"] == [] and summary["10"]["skipped"] == ["bench_s3"]
 
 
 def test_s3_session(tmp_path):
-    from nybulah.simx import adapter
-
-    summary, _ = run(
-        adapter("s3", device=10), tmp_path, "--devs", "10", "--proto", "s3"
-    )
+    summary, _ = run(simx.adapter("s3", device=10), tmp_path, "--devs", "10")
     assert summary["10"]["bench_s3"]["errors"] == 0 and summary["10"]["alias_s3"] == []
 
 
@@ -76,7 +62,7 @@ def test_disk_survey_step(tmp_path, monkeypatch):
     image = D64(np.zeros((683, 256), np.uint8))
     drive = make("1541", g64_media(d64_to_g64(image, progress=False)), unit=10)
     sim_tool(monkeypatch, hwcheck, lambda cbm, dev: SimMonitor(cbm.drives[dev]))
-    summary, _ = run(SimCBM(drive, dev=10), tmp_path, "--devs", "10", "--disk")
+    summary, _ = run(simx.SimX(drive, dev=10), tmp_path, "--devs", "10", "--disk")
     zones = summary["10"]["disk"]["zones"]
     assert [z["sectors_ok"] for z in zones] == [21, 19, 18, 17]
     assert summary["10"]["disk"]["rpm"] is None
@@ -86,21 +72,15 @@ def test_disk_survey_step(tmp_path, monkeypatch):
 
 
 def test_s4_session_benches_1571_at_both_clocks(tmp_path):
-    from nybulah import simsrq
     from nybulah.sim import IdleDOSDrive
 
     cbm = simsrq.make(dev=8, rise=1.0)
     IdleDOSDrive(cbm.bus)
-    summary, _ = run(cbm, tmp_path, "--devs", "8", "--proto", "s4", "--fast")
+    summary, _ = run(cbm, tmp_path, "--devs", "8", "--fast")
     s = summary["8"]
     assert not {"bench_s4", "bench_s4_2mhz"} & set(s["failed"] + s["skipped"])
     for step in ("bench_s4", "bench_s4_2mhz"):
         assert s[step]["errors"] == 0 and s[step.replace("bench", "alias")] == []
-
-
-def test_s4_skipped_on_a_1541(tmp_path):
-    summary, _ = run(two_drives(), tmp_path, "--devs", "10", "--proto", "s4")
-    assert summary["10"]["skipped"] == ["bench_s4"]
 
 
 def test_1581_session(tmp_path, monkeypatch):
@@ -114,12 +94,12 @@ def test_1581_session(tmp_path, monkeypatch):
     monkeypatch.setattr(r1581.time, "sleep", lambda s: None)
     drive = make("1581", mfm_media(20), unit=9)
     place_head(drive, 17)
-    cbm = SimCBM(drive, dev=9)
+    cbm = simsrq.SimSRQ(drive, dev=9, timeout_us=WATCHDOG_IDLE_S * 1e6)
     cbm.budget = 20_000_000
     summary, _ = run(cbm, tmp_path, "--devs", "9", "--disk", "--size", "8192")
     s9 = summary["9"]
     assert s9["model"] == "1581" and s9["failed"] == []
-    assert s9["bench_s1"]["errors"] == 0 and s9["bench_s1"]["addr"] == 0x0C00
+    assert s9["bench_s4"]["errors"] == 0 and s9["bench_s4"]["addr"] == 0x0C00
     assert s9["disk"]["estimate"] == 17 and s9["disk"]["source"] == "id"
     assert jobs == [9]
     assert drive.wd.bumps == 0 and drive.wd.cylinder == 17

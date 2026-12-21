@@ -14,9 +14,9 @@ before moving on. Records stream as JSON lines to
 
 ## Flashing the ZoomFloppy firmware
 
-Use the [xumer build and recovery instructions](https://github.com/anarkiwi/xumer/blob/53b727727f38d1d484c57941e8060647c47d688b/docs/build.md)
-at the Git revision pinned in pyproject.toml. Install its host package,
-Git and libusb 1.0. Run `xumer udev` to inspect the rule and
+Use the [xumer 0.1.0 build and recovery instructions](https://github.com/anarkiwi/xumer/blob/v0.1.0/docs/build.md).
+Install libusb 1.0 and the xumer host package from PyPI.
+Run `xumer udev` to inspect the rule and
 `xumer udev --install` as root to install it. Keep the known-good
 firmware and DFU recovery procedure available. Use matching minimal and
 full images and perform the verification stages in order. The full image
@@ -64,7 +64,22 @@ known images. For write checks use only explicitly designated scratch
 disks, re-read and compare data and error tables. For a suspect sector
 compare the DOS buffer and captured bytes against a known-good disk
 before attributing the failure to the transport. Keep spindle speeds
-unchanged. Retain the older monitors until all three models pass.
+unchanged.
+
+### Hardware results with xumer 0.1.0
+
+The [firmware results](https://github.com/anarkiwi/xumer/blob/d2fe14f/docs/spec/verification.md#xumer-010-hardware-verification)
+cover the JiffyDOS drives on units 8, 9 and 10. With firmware `53b7277`,
+nybulah switched 8 → 9 → 10 → 8 without RESET or monitor retries.
+All three monitors passed read, write, execute, quit, RAM benchmarks and
+alias checks. The 1571 switched clocks in both directions. The 1571 and
+1581 dry probes passed. With the monitor fix in nybulah PR 111, all three
+drives returned DOS status 00 after idle expiry and after a fresh session
+ended normally. The USB record contains no reset during those probes.
+
+The disks listed no PRG files. Full media readback, scratch writes and the
+remaining imaging checks in [issue 93](https://github.com/anarkiwi/nybulah/issues/93)
+are separate from these transport results.
 
 For [the Vorpal test](https://github.com/anarkiwi/nybulah/issues/69),
 verify the exact title and release against a preservation reference.
@@ -350,20 +365,15 @@ repeat with `--size` 31, 32, 33, 63, 64 and 65.
 
 ### s4 timing probes
 
-`tools/xprobe.py` is not installed in the image; mount it. `--cia` runs
-`drive/ciaprobe.s` under s3 (its SRQ pulses would confuse an s4 reply) and
-prints, per timer phase, the first cycle after an SDR write at which ICR
-shows the byte done (`first`) and the full hit table; s4's send period must
-exceed both (protocol.md, 1571 SRQ). `--sweep` times reads of 64..8192 bytes
+Mount `tools/xprobe.py` to measure SRQ read time for 64 to 8192 bytes
 on the host clock and fits per-byte and per-block costs:
 
 ```sh
-docker run --rm --device=/dev/bus/usb -v "$PWD/tools:/tools" --entrypoint python3 nybulah /tools/xprobe.py --dev 8 --cia
 docker run --rm --device=/dev/bus/usb -v "$PWD/tools:/tools" --entrypoint python3 nybulah /tools/xprobe.py --dev 8 --protocol s4 --base 0x6000 --sweep
 docker run --rm --device=/dev/bus/usb -v "$PWD/tools:/tools" --entrypoint python3 nybulah /tools/xprobe.py --dev 8 --protocol s4 --base 0x6000 --sweep --fast
 ```
 
-Expected: `first` between 33 and 39 for both phases; `per_byte_us` near
+Expected `per_byte_us` is near
 42.8 (1 MHz) and 21.5 (2 MHz), `per_block_us` near 840.
 
 `tools/sdrgap.py` runs `drive/sdrgap.s` under s4 with the adapter in its stream
@@ -758,7 +768,6 @@ Measured on drive 8 (1571, 2 MHz), firmware v12:
 
 | probe | result |
 |---|---|
-| `xprobe.py --cia` | CIA flag 34 cycles after SDR on both timer phases |
 | `xprobe.py --sweep --fast` | 21.40 µs per byte, 1.08 ms per block |
 | `streamprobe --halftrack 36` | adapter and drive `done`; 2 index edges, 6982 bytes per revolution; 76 syncs; 19/19 sectors |
 | `streamprobe --halftrack 2 --revolutions 3` | adapter and drive `done`; 4 index edges, 7522 bytes per revolution each; 164 syncs; 21/21 sectors |
@@ -915,7 +924,7 @@ no head movement) after a session that used the track cache RAM.
 
 Use the pinned xumer build. Reserve expendable media for the write test.
 
-1. Run `nybulah hwcheck --devs 9 --proto s4`. Check for zero benchmark
+1. Run `nybulah hwcheck --devs 9`. Check for zero benchmark
    errors and a successful DOS cache check.
 2. Dry run, no stepping (the motor turns, one ID is read):
 
@@ -973,23 +982,10 @@ Use the pinned xumer build. Reserve expendable media for the write test.
 | 8      | 1571    | `$6000-$7FFF`  |
 | 10     | 1541-II | `$8000-$9FFF`  |
 
-Transfer rates measured on a ZoomFloppy, both drives powered, 8 KB blocks
-(bytes/s). Burst X and s4: 100 blocks each way per column, no data errors and
-no checksum retries; s4 also at 1–4096 bytes across the USB bank boundaries:
-
-| path | firmware | 1541-II | 1571 1 MHz | 1571 2 MHz |
-|------|----------|---------|------------|------------|
-| M-R | any | 463 | 461 | |
-| S1 read / write | any | 1634 / 1493 | 1669 / 1498 | |
-| X read / write | v9 | 9102 / 8278 | 9105 / 8277 | 18176 / 16523 |
-| burst X read / write | v10 | 14263 / 18158 | 14271 / 18153 | 28300 / 35877 |
-| s4 read / write | v12 | | 23420 / 22261 | 46372 / 37052 |
-| s4 read / write, simulated | v12 | | 23600 / 22400 | 47200 / 37700 |
-
-`nybulah bench --protocol s3 --fast` (or s4) runs a 1571 at 2 MHz for the
-transfer (VIA1 PA5) and returns it to 1 MHz before handing back to DOS; an s4
-drive restores PA5 itself on any exit. Burst X and s4
-predictions and margins are in [protocol.md](protocol.md).
+Use `nybulah bench --dev 10 --protocol s3` for 1541 XB. For the 1571,
+`nybulah bench --dev 8 --protocol s4 --fast` selects 2 MHz during the
+transfer and restores the DOS clock on exit. See [protocol.md](protocol.md)
+for the transfer schedules and margins.
 
 ## Probe safety
 

@@ -100,7 +100,7 @@ def test_write_then_verify_on_1571_and_1541(monkeypatch, capsys, tmp_path):
     written = media({HALFTRACK: track_cells(drive, HALFTRACK).copy()})
     drive = make("1541", written, unit=10, halftrack=50)
     patch(monkeypatch, "1541", SimMonitor(drive))
-    argv = ["pattern", "verify", "--dev", "10", "--transport", "s1", *base]
+    argv = ["pattern", "verify", "--dev", "10", "--transport", "s3", *base]
 
     def lost(self):
         raise DriveLost("device 10: no command")

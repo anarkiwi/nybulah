@@ -1,4 +1,4 @@
-; X burst transport (xum1541 firmware v10): CLK+DATA only, no ATN.
+; XB burst transport for the 1541 on CLK and DATA.
 ;
 ; Data moves in bursts of at most XB_BURST bytes that never cross an
 ; XB_BURST-aligned address. Per burst the host asserts DATA ("go"), the drive

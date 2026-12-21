@@ -15,6 +15,7 @@ from nybulah.nibbler import READ
 from nybulah.sim import LISTEN, LSNADR, make
 from nybulah.simdisk import media
 from nybulah.simhost import SimCBM
+from nybulah.simx import SimX
 
 HALFTRACK = 40
 JMP = 0x4C
@@ -64,8 +65,8 @@ def test_routine_names(make_rig):
 def test_lost_drive_that_stays_silent(monkeypatch):
     monkeypatch.setattr(monitor, "recover", functools.partial(recover, timeout=0.01))
     t = [0.0]
-    cbm = SimCBM(make(unit=9), dev=9, resets_to_boot=3)
-    mon = Monitor(cbm, 9, "s1", clock=lambda: t[0])
+    cbm = SimX(make(unit=9), dev=9, resets_to_boot=3)
+    mon = Monitor(cbm, 9, "s3", clock=lambda: t[0])
     mon.start()
     mon.holding = "a session"
     t[0] += 2 * mon.idle_s

@@ -71,20 +71,20 @@ def run(drive, names, revolutions):
 
 
 def sim_drive():
-    """An opened Mfm1581 on the timed simulated 1581 (v12 adapter, s4)."""
+    """An opened Mfm1581 on the timed simulated 1581 (SRQ)."""
     # pylint: disable=import-outside-toplevel
     from vagrant_moses.drive import MfmDisk
     from vagrant_moses.images import mfm
 
     from nybulah import simsrq
     from nybulah.link import WATCHDOG_IDLE_S
-    from nybulah.monitor import open_session as Monitor
+    from nybulah.monitor import Monitor
 
     blank = bytes(80 * 2 * mfm.SECTORS * mfm.SECTOR_BYTES)
     cbm = simsrq.make(
         model="1581",
         dev=9,
-        firmware=12,
+        streaming=True,
         timeout_us=WATCHDOG_IDLE_S * 1e6,
         disk=MfmDisk.from_image(blank, "d81"),
     )

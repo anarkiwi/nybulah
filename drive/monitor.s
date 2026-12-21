@@ -1,17 +1,4 @@
-; Resident command loop for 1541/1571 speaking an xum1541 fast protocol.
-;
-; The transport comes from an include selected by -D PROTO=n:
-;   1  proto_s1.inc  S1: CLK/DATA only, safe with other drives on the bus
-;   2  proto_s2.inc  S2: ATN-strobed, only this drive may be listening
-;   3  proto_x.inc   firmware-assisted protocol, built only when present
-;   4  proto_xb.inc  its burst form (firmware v10); supplies its own command
-;                    loop (5-byte command bursts, checked blocks, burst.inc)
-;   5  proto_srq.inc 1571 CIA shift register on SRQ/DATA (firmware v11), the
-;                    same command loop; built as monitor_s4
-; A transport defines open, close, tosend, torecv, getbyte (returns A) and
-; sendbyte (sends A). getbyte/sendbyte may use A, X and tmp/tmp+1 but must
-; preserve Y; each starts with WDRESET and spins only through WAIT. close
-; performs the exit handshake only: exit releases every line afterwards.
+; Resident burst monitor for 1541 (XB), 1571 and 1581 (SRQ).
 ;
 ; VIA1 port B ($1800): PB0 DATA in, PB1 DATA out, PB2 CLK in, PB3 CLK out,
 ; PB4 ATNA, PB7 ATN in. ATNA must equal ATN in or the drive pulls DATA.
@@ -19,11 +6,7 @@
 ; whose ATN acknowledge gate pulls DATA only for ATNA = 1 with ATN asserted
 ; (schematic 252380 sheet 3, U7), and PB5 turns the fast serial drivers.
 ;
-; Commands (host -> drive): opcode, then 16-bit little endian operands.
-;   'R' addr len  send len bytes from addr
-;   'W' addr len  receive len bytes into addr
-;   'J' addr      jsr addr, then send A, X, Y
-;   'Q'           release the bus and return to DOS
+; Command framing and checksums are defined in burst.inc.
 ;
 ; Watchdog: VIA1 T1 free-runs with IRQs masked, polled through IFR bit 6 only
 ; inside WAIT spin loops. WD_MS without a byte of progress inside a command,
@@ -39,7 +22,6 @@
 
         .export start
 
-DATA_IN  = $01
 DATA_OUT = $02
 CLK_IN   = $04
 CLK_OUT  = $08
@@ -60,7 +42,6 @@ CRB_TA   = $40                  ; CRB bits 6-5 = 10: count timer A underflows
 ICR_SET  = $80
 ICR_TB   = $02
 FSDIR    = $20
-ACK_HELD = $00                  ; ATNA keeping DATA released under ATN
 CLOCK_HZ = 2000000
 TB_PERIOD = 2 * $10000          ; timer A latch 1: an underflow every 2 cycles
 WD_MS    = 1000
@@ -99,11 +80,7 @@ WD_IDLE_TICKS = CLOCK_HZ / 1000 * WD_IDLE_MS / WD_PERIOD
 ptr     = $30
 len     = $32
 tmp     = $34
-.if PROTO >= 4
 zpsize  = 7
-.else
-zpsize  = 6
-.endif
 
 ; Restart the no-progress budget (wdload ticks). Clobbers A.
 .macro WDRESET
@@ -136,9 +113,7 @@ done:
 .endmacro
 
         .segment "CODE"
-.if PROTO >= 4
         .org $0500                      ; absolute, so loops can be page-fitted
-.endif
 
 start:  sei
 .ifndef M1581
@@ -180,25 +155,7 @@ start:  sei
         sta wdload
         WDRESET
         jsr open
-.if PROTO >= 4
         jmp loop
-.else
-
-loop:   ldx #WD_IDLE_TICKS
-        stx wdload
-        jsr getbyte
-        ldx #WD_TICKS
-        stx wdload
-        cmp #'R'
-        beq cmd_read
-        cmp #'W'
-        beq cmd_write
-        cmp #'J'
-        beq cmd_jsr
-        cmp #'Q'
-        bne loop
-        jsr close
-.endif
 
 exit:   ldx savesp
         txs
@@ -224,18 +181,16 @@ exit:   ldx savesp
         lda viasave
         sta ACR
         bit T1CL                ; clear T1 flag
-.if PROTO = 5
+.ifdef M1571
         jsr ciarest
 .endif
         lda viasave+1
         sta IER                 ; re-enables what was enabled (bit 7 reads 1)
         lda VIA1PA              ; clear CA1 (ATN) flag
-.if PROTO >= 4
         bit IEC                 ; an ATN already asserted lost its edge: flag
         bpl :+                  ; it as DOS's CA1 handler does
         inc ATNPND
 :
-.endif
         pla
         sta TLKADR
         pla
@@ -254,74 +209,6 @@ wdtick:
         beq exit
         rts
 
-.if PROTO < 4
-
-cmd_read:
-        jsr getargs
-        jsr tosend
-        ldy #$00
-:       lda (ptr),y
-        jsr sendbyte
-        iny
-        bne :+
-        inc ptr+1
-:       jsr declen
-        bne :--
-        jsr torecv
-        jmp loop
-
-cmd_write:
-        jsr getargs
-        ldy #$00
-:       jsr getbyte
-        sta (ptr),y
-        iny
-        bne :+
-        inc ptr+1
-:       jsr declen
-        bne :--
-        jmp loop
-
-cmd_jsr:
-        jsr getbyte
-        sta jaddr+1
-        jsr getbyte
-        sta jaddr+2
-jaddr:  jsr $ffff
-        sta regs
-        stx regs+1
-        sty regs+2
-        jsr tosend
-        lda regs
-        jsr sendbyte
-        lda regs+1
-        jsr sendbyte
-        lda regs+2
-        jsr sendbyte
-        jsr torecv
-        jmp loop
-
-getargs:
-        jsr getbyte
-        sta ptr
-        jsr getbyte
-        sta ptr+1
-        jsr getbyte
-        sta len
-        jsr getbyte
-        sta len+1
-        rts
-
-; Decrement 16-bit len, Z set when it reaches zero.
-declen: lda len
-        bne :+
-        dec len+1
-:       dec len
-        lda len
-        ora len+1
-        rts
-.endif
-
 .ifdef M1581
 ; Save CRA, CRB and both timer latches (each force-loaded into its stopped
 ; counter and read back), then timer A at latch 1 in continuous mode with
@@ -332,12 +219,8 @@ ciasave:
         sta ciasave_
         lda CIA_CRB
         sta ciasave_ + 1
-.if PROTO = 5
         ; Clear partial peer traffic by changing serial direction with timers stopped.
         lda #CRX_LOAD | CRA_SPOUT       ; CRB selects timer A underflows
-.else
-        lda #CRX_LOAD
-.endif
         sta CIA_CRA
         sta CIA_CRB
         ldx #3
@@ -379,31 +262,21 @@ ciarest:
         rts
 .endif
 
-.if PROTO = 1
-        .include "proto_s1.inc"
-.elseif PROTO = 2
-        .include "proto_s2.inc"
-.elseif PROTO = 3
-        .include "proto_x.inc"
-.elseif PROTO = 4
-        .include "proto_xb.inc"
-.elseif PROTO = 5
+.if .defined(M1571) .or .defined(M1581)
         .include "proto_srq.inc"
 .else
-        .error "PROTO must be 1 to 5"
+        .include "proto_xb.inc"
 .endif
 
 zpsave: .res zpsize
 viasave: .res 4                 ; ACR, IER, T1 latch lo/hi
 regs:   .res 3
-.if PROTO >= 4
 .assert regs & (XB_BURST - 1) <= XB_BURST - 3, error, "regs crosses a burst"
-.endif
 savesp: .res 1
 wdcnt:  .res 1
 wdload: .res 1
 .ifdef M1581
 ciasave_: .res 6                ; CRA, CRB, timer A and B latches
-.elseif PROTO = 5
+.elseif .defined(M1571)
 ciasave: .res 4                 ; CRA, timer A latch lo/hi, VIA1 port A
 .endif

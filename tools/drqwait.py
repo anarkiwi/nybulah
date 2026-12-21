@@ -14,7 +14,7 @@ from vagrant_moses.drive import MfmDisk
 from vagrant_moses.images import mfm
 from vagrant_moses.wd1772 import DRQ_WINDOW
 
-from nybulah import r1581, simsrq, simx
+from nybulah import r1581, simsrq
 from nybulah.link import WATCHDOG_IDLE_S
 from nybulah.monitor import Monitor
 
@@ -32,20 +32,26 @@ def formatted(rpm):
 
 
 def ram_drive(disk):
-    """(sim drive, Mfm1581) on drive/mfm.s under an untimed monitor."""
-    cbm = simx.adapter("s1", "1581", device=DEV, disk=disk, wd=UNWINDOWED)
+    """(sim drive, Mfm1581) on drive/mfm.s over SRQ."""
+    cbm = simsrq.make(
+        model="1581",
+        dev=DEV,
+        timeout_us=WATCHDOG_IDLE_S * 1e6,
+        disk=disk,
+        wd=UNWINDOWED,
+    )
     cbm.budget = 20_000_000
-    mon = Monitor(cbm, DEV, "s1")
+    mon = Monitor(cbm, DEV, "s4", clock=lambda: cbm.now * 1e-6)
     mon.start()
     return cbm.drive, r1581.Mfm1581(mon, sleep=lambda s: None, spinup_s=0).open()
 
 
 def stream_drive(disk):
-    """(sim drive, Mfm1581) streaming through the v12 adapter on the timed 1581."""
+    """(sim drive, Mfm1581) streaming over SRQ on the timed 1581."""
     cbm = simsrq.make(
         model="1581",
         dev=DEV,
-        firmware=12,
+        streaming=True,
         timeout_us=WATCHDOG_IDLE_S * 1e6,
         disk=disk,
         wd=UNWINDOWED,

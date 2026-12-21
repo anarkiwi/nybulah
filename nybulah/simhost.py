@@ -5,8 +5,8 @@ DOSBus (DOS-level drives with boot and command times, for bus scripts).
 
 from xumer.errors import DeviceNotPresent, XumerError
 
-from .iec import IEC_ATN, IEC_CLOCK, IEC_DATA
-from .sim import LSNADR, TLKADR, Bus, HostGone, SimTimeout, dos_call, make, returned
+from .iec import IEC_CLOCK, IEC_DATA
+from .sim import LSNADR, TLKADR, Bus, SimTimeout, dos_call, make, returned
 from .sim import reset as reset_drive
 
 INF = float("inf")
@@ -23,8 +23,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
     """Simulated host driving native drives sharing one bus, DOS modelled host-side.
 
     DOS answers once a call has returned and, after RESET pulses, once
-    ``resets_to_boot`` of them have passed; gap idles the drives that many cycles
-    before each protocol byte; unplug() makes the host vanish part way into a byte.
+    ``resets_to_boot`` of them have passed.
     """
 
     def __init__(  # pylint: disable=too-many-arguments
@@ -39,8 +38,6 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         self.pending = {dev: 0}
         self.dev = dev
         self.budget = budget
-        self.gap = 0
-        self._cut = None
 
     @property
     def dos(self):
@@ -111,24 +108,6 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         if not all(d.halted for d in self.drives.values()):
             self.bus.run_until(cycles, watch=0)
 
-    def unplug(self, after_bytes, edges=3):
-        """Freeze the host after edges line changes into protocol byte after_bytes."""
-        self._cut = [after_bytes, edges, False]
-
-    def _byte(self):
-        if self.gap:
-            self.idle(self.gap)
-        if self._cut and not self._cut[2]:
-            self._cut[2] = self._cut[0] == 0
-            self._cut[0] -= 1
-
-    def _edge(self):
-        if self._cut and self._cut[2]:
-            if self._cut[1] == 0:
-                self._cut = None
-                raise HostGone("adapter vanished")
-            self._cut[1] -= 1
-
     def _atn(self, dev, talk=False):
         """Command bytes sent under ATN around a DOS call, as the DOS-level
         peers that decode them (IdleFastDrive) see them."""
@@ -142,9 +121,6 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         """cbm_unlisten: UNLISTEN under ATN to every device."""
         for p in self.bus.peers:
             p.atn_command(UNLISTEN)
-
-    def _asserted(self, line):
-        return bool(self.bus.lines() & line)
 
     def identify(self, dev):
         """cbm_identify: (device type code, description)."""
@@ -193,14 +169,10 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
 
     def iec_set(self, lines):
         """Assert host lines."""
-        if self._cut:
-            self._edge()
         self.bus.set_host(self.bus.host_lines | lines)
 
     def iec_release(self, lines):
         """Release host lines; a released SRQ clocks DATA into listening serial ports."""
-        if self._cut:
-            self._edge()
         self.bus.set_host(self.bus.host_lines & ~lines)
 
     def iec_wait(self, line, state):
@@ -219,83 +191,6 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             t += n
             if t > self.budget:
                 raise SimTimeout("cycle budget exceeded")
-
-    def _put(self, line, state):
-        (self.iec_set if state else self.iec_release)(line)
-
-    def _read(self, size, read_byte):
-        out = bytearray()
-        for _ in range(size):
-            self._byte()
-            out.append(read_byte())
-        return bytes(out)
-
-    def s1_read(self, size):
-        """s1_read_byte, size times."""
-        return self._read(size, self._s1_byte)
-
-    def _s1_byte(self):
-        c = 0
-        for _ in range(8):
-            self._wait(IEC_DATA, False)
-            self.iec_release(IEC_CLOCK)
-            b = self._asserted(IEC_CLOCK)
-            c = c >> 1 | (0x80 if b else 0)
-            self.iec_set(IEC_DATA)
-            self._wait(IEC_CLOCK, not b)
-            self.iec_release(IEC_DATA)
-            self._wait(IEC_DATA, True)
-            self.iec_set(IEC_CLOCK)
-        return c
-
-    def s1_write(self, data):
-        """s1_write_byte for each byte."""
-        for c in bytes(data):
-            self._byte()
-            for _ in range(8):
-                bit = c & 0x80
-                self._put(IEC_DATA, bit)
-                self.iec_release(IEC_CLOCK)
-                self._wait(IEC_CLOCK, True)
-                self._put(IEC_DATA, not bit)
-                self._wait(IEC_CLOCK, False)
-                self.iec_set(IEC_CLOCK)
-                self.iec_release(IEC_DATA)
-                self._wait(IEC_DATA, True)
-                c = c << 1 & 0xFF
-
-    def _sample(self):
-        return 0x80 if self._asserted(IEC_DATA) else 0
-
-    def s2_read(self, size):
-        """s2_read_byte, size times."""
-        return self._read(size, self._s2_byte)
-
-    def _s2_byte(self):
-        c = 0
-        for _ in range(4):
-            self._wait(IEC_CLOCK, True)
-            c = c >> 1 | self._sample()
-            self.iec_release(IEC_ATN)
-            self._wait(IEC_CLOCK, False)
-            c = c >> 1 | self._sample()
-            self.iec_set(IEC_ATN)
-        return c
-
-    def s2_write(self, data):
-        """s2_write_byte for each byte."""
-        for c in bytes(data):
-            self._byte()
-            for _ in range(4):
-                self._put(IEC_DATA, c & 1)
-                c >>= 1
-                self.iec_release(IEC_ATN)
-                self._wait(IEC_CLOCK, False)
-                self._put(IEC_DATA, c & 1)
-                c >>= 1
-                self.iec_set(IEC_ATN)
-                self._wait(IEC_CLOCK, True)
-            self.iec_release(IEC_DATA)
 
 
 class SimMonitor:

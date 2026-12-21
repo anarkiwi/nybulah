@@ -342,7 +342,6 @@ class Rig:  # pylint: disable=too-many-instance-attributes
         sim.timing = dataclasses.replace(sim.timing, timeout=timeout_us)
         sim.now = max(sim.now, self.bus.t)
         sim.bus.hosted(self.bus.out)
-        sim._go = False  # pylint: disable=protected-access
         data, outcome = part.timed.transfer(op, flags, out, in_len, None)
         self.bus.t = max(self.bus.t, sim.now, part.drive.now_us)
         self.bus.out = sim.bus.host_lines

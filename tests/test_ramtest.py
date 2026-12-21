@@ -2,19 +2,20 @@ import json
 
 import numpy as np
 import pytest
+from xumer.monitor import TRANSFER_S
 
 from nybulah import cli, ramtest
 from nybulah.monitor import drivecode
 from nybulah.sim import make
 from nybulah.simhost import SimMonitor
-from nybulah.simx import adapter
+from nybulah.simx import make as xb_adapter
 
 SMALL = {"t": np.arange(2, 8)}
 
 
 def monitor(drive):
     mon = SimMonitor(drive)
-    mon.code = drivecode("monitor_s1")
+    mon.code = drivecode("monitor_xb")
     return mon
 
 
@@ -163,11 +164,11 @@ def test_relocation_only_moves_address_high_bytes(monkeypatch):
 
 
 def test_cli_over_the_monitor(capsys):
-    cbm = adapter("s1", device=8)
+    cbm = xb_adapter(dev=8, timeout_us=TRANSFER_S * 1e6)
     out = cli.main(
-        ["ramtest", "--dev", "8", "--transport", "s1", "--backgrounds", "addr_lo"],
+        ["ramtest", "--dev", "8", "--transport", "s3", "--backgrounds", "addr_lo"],
         cbm=cbm,
     )
     assert json.loads(capsys.readouterr().out) == json.loads(json.dumps(out))
-    assert out["ok"] and out["model"] == "1541" and out["transport"] == "s1"
+    assert out["ok"] and out["model"] == "1541" and out["transport"] == "s3"
     assert out["regions"]["expansion"]["bytes"] == 0x2000

@@ -1,4 +1,4 @@
-; SRQ fast-serial transport (xum1541 firmware v11), 1571 only: the 6526 CIA
+; SRQ fast-serial transport for the 1571 and 1581. The CIA
 ; shift register clocks bytes over SRQ (CNT) and DATA (SP). No ATN; a 1541
 ; has no SRQ input and ignores DATA without ATN.
 ;

@@ -35,7 +35,7 @@ FROM scratch AS vice
 COPY --from=vice-build /opt/vice/ /opt/vice/
 
 FROM ubuntu:26.04 AS pydeps
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /venv
 ENV PATH=/venv/bin:$PATH

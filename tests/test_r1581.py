@@ -11,7 +11,7 @@ from vagrant_moses.wd1772 import CPU_HZ, DRQ_WINDOW, NEVER, STATUS_VALID, T0_NEV
 from vagrant_moses.images.mfm import BYTE_US
 from vagrant_moses.images.mfmcap import ST_CRC, load_captures
 
-from nybulah import cli, disk1581, monitor, r1581, simsrq, simx
+from nybulah import cli, disk1581, monitor, r1581, simsrq
 from nybulah import mfmstream as ms
 from nybulah.analysis.mfm import (
     ST_DELETED,
@@ -88,13 +88,15 @@ def no_stops(drive):
     assert (wd.bumps, wd.inner_stops, wd.violations, wd.early) == (0, 0, 0, 0)
 
 
-def ram_rig(media, cylinder=37, protocol="s1", **wd):
-    """(sim drive, opened Mfm1581) under an untimed monitor."""
-    cbm = simx.adapter(protocol, "1581", device=DEV, disk=media, wd=wd)
+def ram_rig(media, cylinder=37, **wd):
+    """(sim drive, opened Mfm1581) over SRQ."""
+    cbm = simsrq.make(
+        model="1581", dev=DEV, timeout_us=WATCHDOG_IDLE_S * 1e6, disk=media, wd=wd
+    )
     cbm.budget = 20_000_000
     sim = cbm.drive
     place_head(sim, cylinder)
-    mon = Monitor(cbm, DEV, protocol)
+    mon = Monitor(cbm, DEV, "s4", clock=lambda: cbm.now * 1e-6)
     mon.start()
     return sim, r1581.Mfm1581(mon, sleep=lambda s: None, spinup_s=0).open()
 
@@ -127,12 +129,8 @@ def payload(cyl, side, r):
     return sectors(cyl, side)[r - 1]
 
 
-@pytest.mark.parametrize("protocol", ["s1", "s3", "s4"])
-def test_transports_move_memory(protocol, media):
-    if protocol == "s4":
-        _, sim, drive = stream_rig(media)
-    else:
-        sim, drive = ram_rig(media, protocol=protocol)
+def test_srq_moves_memory(media):
+    _, sim, drive = stream_rig(media)
     data = np.random.default_rng(1).integers(0, 256, 700, dtype=np.uint8).tobytes()
     drive.mon.write(r1581.BUFFER, data)
     assert drive.mon.read(r1581.BUFFER, len(data)) == data
@@ -203,8 +201,9 @@ def test_tr00_is_read_once_an_idle_force_interrupt_clears_busy(media):
     drive.home(39)
     trace = drive.home_trace
     assert trace["settled_t0"] and trace["settled_status"] & (ST_BUSY | ST_T0) == ST_T0
-    assert trace["pulses"] == 39 and trace["first_status"] == 0xA1
-    assert (trace["last_status"], trace["forced_status"]) == (0xA5, 0xA4)
+    assert trace["pulses"] == 39 and trace["first_status"] & ~r1581.ST_IP == 0xA1
+    assert trace["last_status"] & ~r1581.ST_IP == 0xA5
+    assert trace["forced_status"] & ~r1581.ST_IP == 0xA4
     no_stops(sim)
 
 
@@ -523,7 +522,7 @@ def random_d81(seed):
     return d81.D81(data, np.ones(d81.D81_SECTORS, np.uint8))
 
 
-@pytest.mark.parametrize("streaming", [False, True], ids=["s1", "s4"])
+@pytest.mark.parametrize("streaming", [False, True], ids=["ram", "stream"])
 def test_d81_same_session_round_trip(monkeypatch, tmp_path, streaming):
     monkeypatch.setattr(disk1581, "CYLINDERS", 1)
     if streaming:
@@ -897,7 +896,9 @@ def test_cli_read_and_write_d81(tmp_path, monkeypatch):
     image = random_d81(5)
     path = tmp_path / "in.d81"
     path.write_bytes(d81.write_d81(image))
-    cbm = simx.adapter("s1", "1581", device=DEV, disk=MfmDisk({}))
+    cbm = simsrq.make(
+        model="1581", dev=DEV, timeout_us=WATCHDOG_IDLE_S * 1e6, disk=MfmDisk({})
+    )
     cbm.budget = 20_000_000
     place_head(cbm.drive, 12)
     cbm.drive.poke(WD_TR, 12)  # where DOS's seeks leave it
@@ -915,9 +916,8 @@ def test_cli_read_and_write_d81(tmp_path, monkeypatch):
     no_stops(cbm.drives[DEV])
 
 
-@pytest.mark.parametrize("name", ["s1", "s2", "xb", "s4"])
-def test_monitors_leave_the_second_code_window(name):
-    assert BASE + len(drivecode(f"monitor_{name}_1581")) <= r1581.CODE2
+def test_monitor_leaves_the_second_code_window():
+    assert BASE + len(drivecode("monitor_s4_1581")) <= r1581.CODE2
 
 
 @pytest.mark.parametrize("name", [r1581.MFM_CODE, r1581.STREAM_CODE])

@@ -12,12 +12,10 @@ from tqdm import tqdm
 from xumer.errors import XumerError
 
 from . import ramprobe, tool
-from .link import WATCHDOG_IDLE_S, WATCHDOG_S
+from .link import WATCHDOG_IDLE_S, WATCHDOG_S, protocol_for
 from .monitor import open_session as Monitor, code_suffix, drivecode, protocols
 from .stream import Stream
 
-CIAPROBE = 0x0300
-CIA_K0, CIA_NK = 26, 18
 SWEEP_SIZES = tuple(64 << i for i in range(8))
 
 
@@ -29,8 +27,10 @@ def _rate(fn, size, reps, desc):
     return {"bytes": size * reps, "seconds": dt, "bytes_per_s": size * reps / dt}
 
 
-def run(cbm, dev, addr, size, reps, protocol="s1", pattern=None, fast=False):
+def run(cbm, dev, addr, size, reps, protocol=None, pattern=None, fast=False):
     """Benchmark M-R and the monitor's read/write; verify the round trip."""
+    if protocol is None:
+        protocol = protocol_for(ramprobe.identify_model(cbm, dev))
     out = {"dev": dev, "addr": addr, "size": size, "protocol": protocol, "fast": fast}
     mr = min(size, 1024)
     out["mr"] = _rate(lambda: ramprobe.read_ram(cbm, dev, addr, mr), mr, 1, "M-R")
@@ -49,24 +49,6 @@ def run(cbm, dev, addr, size, reps, protocol="s1", pattern=None, fast=False):
             int(np.count_nonzero(np.frombuffer(g, np.uint8) != want)) for g in got
         )
     return out
-
-
-def cia_flag(mon):
-    """Drive cycles from an SDR write to the first ICR read showing SP, per timer phase.
-
-    Runs drive/ciaprobe.s on a 1571 or 1581 under a monitor that leaves SRQ alone.
-    ``table`` holds ICR & SP per write phase (rows) and read offset from CIA_K0.
-    """
-    code = drivecode("ciaprobe" + code_suffix(getattr(mon, "model", None)))
-    mon.write(CIAPROBE, code)
-    first = mon.jsr(CIAPROBE)[:2]
-    res = mon.read(CIAPROBE + len(code) - 2 * CIA_NK, 2 * CIA_NK)
-    table = np.frombuffer(res, np.uint8).reshape(CIA_NK, 2).T != 0
-    return {
-        "first": [None if k == 0xFF else int(k) for k in first],
-        "k0": CIA_K0,
-        "table": table.astype(int).tolist(),
-    }
 
 
 def sweep(mon, addr, sizes=SWEEP_SIZES, reps=10, clock=time.perf_counter):
@@ -100,7 +82,7 @@ def add_arguments(ap):
     ap.add_argument("--size", type=int)
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--protocol", choices=protocols(), default=None)
-    ap.add_argument("--fast", action="store_true", help="1571 at 2 MHz (s3, s4)")
+    ap.add_argument("--fast", action="store_true", help="1571 at 2 MHz (s4)")
 
 
 def execute(args, cbm):

@@ -11,9 +11,10 @@ import os
 import time
 import traceback
 
-from nybulah import bench
-from nybulah.monitor import open_session as Monitor
 from xumer.adapter import Adapter
+
+from nybulah import bench
+from nybulah.monitor import open_session as Monitor, protocols
 
 SIZES = (1, 5, 31, 32, 33, 48, 63, 64, 65, 128, 256, 4096, 8192)
 
@@ -64,7 +65,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dev", type=int, default=10)
     ap.add_argument("--base", type=lambda s: int(s, 0), default=0x8000)
-    ap.add_argument("--protocol", default="s3")
+    ap.add_argument("--protocol", choices=protocols(), default="s3")
     ap.add_argument("--fast", action="store_true")
     ap.add_argument("--rate", action="store_true", help="only measure read rate")
     ap.add_argument("--sweep", action="store_true", help="read time per block size")

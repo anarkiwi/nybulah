@@ -5,11 +5,11 @@ from simtool import sim_tool
 
 from nybulah import bench, cli, tool
 from nybulah.sim import make
-from nybulah.simhost import SimCBM
+from nybulah.simx import SimX
 
 
 def tracked(drive):
-    cbm = SimCBM(drive, dev=drive.unit)
+    cbm = SimX(drive, dev=drive.unit)
     cbm.closed = False
 
     def close():
@@ -36,7 +36,7 @@ def test_bench_dispatch():
 def test_hwcheck_dispatch(tmp_path):
     argv = ["hwcheck", "--devs", "10", "--size", "64", "--reps", "1"]
     out = cli.main(argv + ["--out", str(tmp_path)], tracked(make(unit=10)))
-    assert out["10"]["bench_s1"]["errors"] == 0
+    assert out["10"]["bench_s3"]["errors"] == 0
 
 
 def test_module_entry_opens_default_adapter(monkeypatch):
@@ -60,7 +60,7 @@ def test_drivecode_env_fallback(tmp_path, monkeypatch):
 
     (tmp_path / "monitor_s9.bin").write_bytes(b"\x60")
     monkeypatch.setenv("NYBULAH_DRIVECODE", str(tmp_path))
-    assert "s9" in protocols() and drivecode("monitor_s9") == b"\x60"
+    assert "s9" not in protocols() and drivecode("monitor_s9") == b"\x60"
     with pytest.raises(FileNotFoundError, match="NYBULAH_DRIVECODE"):
         drivecode("monitor_s8")
 

@@ -1,10 +1,4 @@
-"""Timed co-simulation of X (drive/proto_x.inc) and burst X (proto_xb.inc).
-
-Times in us on a native drive's timed wires: the X adapter's line changes go on them at
-their times and it samples them with ``lines_at``; burst X runs as host programs
-(adapterprog) in the firmware's integer clocks. `python -m nybulah.simx` prints the
-timing tables.
-"""
+"""Timed co-simulation of burst X (drive/proto_xb.inc) on a 1541."""
 
 import argparse
 import bisect
@@ -25,10 +19,6 @@ from .sim import PA_2MHZ, VIA1, Bus, HostGone, IdleDOSDrive, bits
 from .sim import make as make_drive
 from .simhost import SimCBM
 
-SEND_SCHEDULE = (0, 13, 25, 35, 47, 57)
-RECV_SCHEDULE = (0, 6, 12, 21, 34, 43)
-SEND_PAIRS = ((1, 3), (5, 7), (0, 2), (4, 6))
-RECV_PAIRS = ((0, 2), (1, 3), (4, 6), (5, 7))
 GRACE = 32
 AVR_HZ = 16_000_000
 XB_BURST = 64
@@ -68,14 +58,6 @@ def encode(byte, pairs):
     )
 
 
-def decode(samples, pairs):
-    """Inverse of encode."""
-    return sum(
-        (bool(s & IEC_DATA) << d) | (bool(s & IEC_CLOCK) << c)
-        for s, (d, c) in zip(samples, pairs)
-    )
-
-
 @dataclasses.dataclass(frozen=True)
 class Timing:
     """Adapter offsets from the SYNC detection, centred in the drive's windows.
@@ -93,53 +75,6 @@ class Timing:
     turn: float = 3.0
     slice: float = 20_000.0
     timeout: float = 200_000.0
-
-    @property
-    def v(self):
-        """Drive port sampling uncertainty."""
-        return 0.5 * self.cyc if self.via is None else self.via
-
-    @cached_property
-    def _send_window(self):
-        """Drive -> host: ``(first, last)`` times P0..P3 can be sampled."""
-        w = np.array(SEND_SCHEDULE) * self.cyc
-        return w[1:5] + self.rise, w[2:6] - self.poll
-
-    @cached_property
-    def sample(self):
-        """Drive -> host: sampling offsets for P0..P3."""
-        first, last = self._send_window
-        return tuple((first + last) / 2)
-
-    @cached_property
-    def send_margin(self):
-        """Slack on each side of every drive -> host sample."""
-        first, last = self._send_window
-        return tuple((last - first) / 2)
-
-    @cached_property
-    def drive(self):
-        """Host -> drive: output change offsets for P0..P3 and the final release."""
-        r = np.array(RECV_SCHEDULE) * self.cyc
-        c = (r[1:5] + r[2:6] - self.poll - self.rise) / 2 - self.sync
-        c[0] = 4 / 16
-        return tuple(c) + (r[5] + 4 * self.cyc,)
-
-    @cached_property
-    def recv_margin(self):
-        """Slack on each side of every drive read."""
-        r = np.array(RECV_SCHEDULE) * self.cyc
-        m = (r[2:6] - r[1:5] - 2 * self.v - self.poll - self.rise) / 2
-        m[0] = r[2] - r[1] - self.v - self.rise
-        return tuple(m)
-
-    def avr_cycles(self):
-        """Offsets in adapter clocks."""
-        f = AVR_HZ / 1e6
-        return {
-            "sample": [round(x * f) for x in self.sample],
-            "drive": [round(x * f) for x in self.drive],
-        }
 
 
 def out_ready(k, current, busy):
@@ -245,8 +180,8 @@ class BurstTiming:
         )
 
 
-class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
-    """SimCBM plus the X model (x_*, x2_* at 2 MHz) and burst X (xb_*, xb2_*).
+class TimedBus(SimCBM):  # pylint: disable=too-many-instance-attributes
+    """Timed transfers shared by burst X and SRQ.
 
     skew shifts adapter offsets; ppm, the adapter's clock error, its burst clocks; faults:
     byte ordinal -> (pair, line) flipped; pause: byte ordinal -> wait (us) before go;
@@ -256,17 +191,23 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
     def __init__(  # pylint: disable=too-many-arguments
         self, drive, dev=8, timing=None, seed=0, bus=None, **kw
     ):
-        super().__init__(drive, dev, kw.pop("budget", 4_000_000), bus=bus)
+        super().__init__(
+            drive,
+            dev,
+            kw.pop("budget", 4_000_000),
+            bus=bus,
+            resets_to_boot=kw.pop("resets_to_boot", 1),
+        )
         slice_us = kw.pop("slice_us", Timing.slice)
         timeout_us = kw.pop("timeout_us", Timing.timeout)
         self.timing = timing or Timing(self.cyc, slice=slice_us, timeout=timeout_us)
         self.rng = np.random.default_rng(seed)
-        self.burst = kw.pop("burst", True)
+        self.gap = 0
         if kw:
             raise TypeError(f"unexpected {sorted(kw)}")
         self.skew, self.ppm, self.faults, self.pause = 0.0, 0.0, {}, {}
         self.vanish_at = self.stall = None
-        self.now, self.ordinal, self._go = 0.0, 0, False
+        self.now, self.ordinal = 0.0, 0
         self.count = Counter()
         self._events = []
         self._tables = {}
@@ -287,12 +228,6 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         return self.count["bursts"]
 
     out_ready = staticmethod(out_ready)
-
-    def supports(self, protocol):
-        """Whether this adapter speaks protocol."""
-        if protocol == "xb":
-            return self.burst
-        return hasattr(self, f"{protocol}_read")
 
     def level(self, t):
         """IEC bits asserted on the bus at t, as the wires know it now."""
@@ -368,104 +303,14 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         del edges
         self.vanish_at = self.ordinal + after_bytes
 
-    def _sync(self, n=1, go=IEC_DATA, line=IEC_CLOCK):
-        """Assert go for the next n bytes and return the detection time of SYNC (line
-        released, then asserted), retracting go on slices."""
-        if self.gap:
-            self.idle(self.gap)
-        span = range(self.ordinal, self.ordinal + n)
-        if self.vanish_at in span:
-            self.vanish_at = None
-            raise HostGone("adapter vanished")
-        d = self.drive
-        self.now = max(self.now, d.now_us)
-        self.now += sum(self.pause.pop(i, 0.0) for i in span)
-        start = self.now
-        grace = GRACE * self.timing.cyc
-        while True:
-            if not self._go:
-                self.drive_host(go, self.now)
-                self._go = True
-            end = self.now + self.timing.slice
-            t = self._poll_until(line, False, self.now, end)
-            if t is not None:
-                t = self._poll_until(line, True, t, end)
-            if t is None:
-                self.drive_host(0, end)
-                self._go = False
-                self.count["retracts"] += 1
-                t = self._poll_until(line, True, end, end + grace)
-            if t is not None:
-                self.now = t
-                self.ordinal += n
-                return t
-            self.now = end + grace
-            if self.now - start > self.timing.timeout:
-                raise XTimeout("no SYNC from drive")
-
     def _flip(self, k, ordinal=None):
         f = self.faults.get(self.ordinal - 1 if ordinal is None else ordinal)
         return f[1] if f and f[0] == k else 0
 
     def _fail(self, e, partial):
         self.drive_host(0, self.now)
-        self._go = False
         e.partial = bytes(partial)
         return e
-
-    def _sample_at(self, at):
-        """Bus at the adapter's sample instant at."""
-        self._advance(at)
-        return self.level(at)
-
-    def x_read(self, size, timing=None):
-        """Drive -> host transfer of size bytes."""
-        tm = timing or self.timing
-        out = bytearray()
-        for _ in range(size):
-            try:
-                t = self._sync()
-            except (XTimeout, HostGone) as e:
-                raise self._fail(e, out)
-            self.drive_host(0, t + 2 / 16)
-            self._go = False
-            samples = [
-                self._sample_at(t + off + self.skew - tm.sync) ^ self._flip(k)
-                for k, off in enumerate(tm.sample)
-            ]
-            out.append(decode(samples, SEND_PAIRS))
-            self.now = t + tm.sample[3] + tm.turn
-        return bytes(out)
-
-    def x_write(self, data, timing=None):
-        """Host -> drive transfer."""
-        tm = timing or self.timing
-        data = bytes(data)
-        for i, b in enumerate(data):
-            try:
-                t = self._sync()
-            except (XTimeout, HostGone) as e:
-                raise self._fail(e, data[:i])
-            for k, v in enumerate(encode(b, RECV_PAIRS)):
-                self.drive_host(v ^ self._flip(k), t + tm.drive[k] + self.skew)
-            self.now = t + tm.drive[4] + self.skew
-            self._go = False
-            self.drive_host(0, self.now)
-            self.now += tm.turn
-        self._advance(self.now)
-
-    def x2_read(self, size):
-        """2 MHz schedule read (1571 in fast mode)."""
-        return self.x_read(size, dataclasses.replace(self.timing, cyc=0.5))
-
-    def x2_write(self, data):
-        """2 MHz schedule write (1571 in fast mode)."""
-        self.x_write(data, dataclasses.replace(self.timing, cyc=0.5))
-
-    s3_read, s3_write = x_read, x_write
-
-    def _burst_timing(self, f):
-        return BurstTiming(f or round(16 * self.timing.cyc), via=self.timing.via)
 
     def _run(self, ops, n, data=None, **kw):
         """``run_host`` on the drive, the bus told the lines and SRQ rises it left."""
@@ -531,7 +376,6 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
                 raise XTimeout("no SYNC from drive")
             r = self._run(again, 1, data, after=r, **kw)
         self._ended(r, "done", "match")
-        self._go = False
         self.ordinal += n
         self.count["bursts"] += 1
         return r, clk, kw
@@ -547,24 +391,6 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
     def _found(go):
         """Rows releasing go after the SYNC detection."""
         return [(hp.AT, FOUND_AT), (hp.OUT, 0, go)]
-
-    @staticmethod
-    def _xb_read_tables(bt, skew):
-        rows = []
-        for off, (d, c) in zip(bt.sample, XB_SEND_PAIRS):
-            at = max(FOUND_AT, off + skew)
-            rows += [(hp.AT, at), (hp.GET, prog.DATA, d), (hp.GET, prog.CLK, c)]
-        rows.append((hp.MARK, bt.send_period, 0))
-        return hp.prepare(SimX._found(IEC_DATA)), hp.prepare(rows)
-
-    def xb_read(self, size, f=None):
-        """Drive -> host burst transfer of size bytes (f defaults to the timing's
-        drive clock, as x_read does)."""
-        bt, skew = self._burst_timing(f), prog.clocks(self.skew)
-        tables = self._prepared(
-            ("xb_read", bt, skew), lambda: self._xb_read_tables(bt, skew)
-        )
-        return self._read_program(size, IEC_DATA, IEC_CLOCK, tables, XB_SEND_PAIRS)
 
     def _read_program(  # pylint: disable=too-many-arguments
         self, size, go, line, tables, pairs, head=0, invert=0
@@ -630,6 +456,35 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         (ordinal, outputs), self.stall = self.stall, None
         return ordinal - first - 1, outputs
 
+
+class SimX(TimedBus):
+    """Burst X host on a timed 1541."""
+
+    def supports(self, protocol):
+        return protocol in ("xb", "s3") and self.drive.model == "1541"
+
+    def _burst_timing(self, f):
+        if self.drive.model != "1541":
+            raise ValueError("XB needs a 1541")
+        return BurstTiming(f or round(16 * self.timing.cyc), via=self.timing.via)
+
+    @staticmethod
+    def _xb_read_tables(bt, skew):
+        rows = []
+        for off, (d, c) in zip(bt.sample, XB_SEND_PAIRS):
+            at = max(FOUND_AT, off + skew)
+            rows += [(hp.AT, at), (hp.GET, prog.DATA, d), (hp.GET, prog.CLK, c)]
+        rows.append((hp.MARK, bt.send_period, 0))
+        return hp.prepare(SimX._found(IEC_DATA)), hp.prepare(rows)
+
+    def xb_read(self, size, f=None):
+        """Drive -> host burst transfer of size bytes."""
+        bt, skew = self._burst_timing(f), prog.clocks(self.skew)
+        tables = self._prepared(
+            ("xb_read", bt, skew), lambda: self._xb_read_tables(bt, skew)
+        )
+        return self._read_program(size, IEC_DATA, IEC_CLOCK, tables, XB_SEND_PAIRS)
+
     def xb_write(self, data, f=None):
         """Host -> drive burst transfer."""
         bt, skew = self._burst_timing(f), prog.clocks(self.skew)
@@ -657,14 +512,6 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
             pair(ch[0], 0) + rest,
         )
 
-    def xb2_read(self, size):
-        """Burst read timed for a 1571 at 2 MHz."""
-        return self.xb_read(size, 8)
-
-    def xb2_write(self, data):
-        """Burst write timed for a 1571 at 2 MHz."""
-        self.xb_write(data, 8)
-
 
 def native(model="1541", dev=8, cyc=1.0, **kw):
     """A native drive for the adapter at device dev; a 1571 with cyc 0.5 has DOS
@@ -676,9 +523,9 @@ def native(model="1541", dev=8, cyc=1.0, **kw):
 
 
 def adapter(protocol, model="1541", device=8, **drive_kw):
-    """SimX (timed, with line rise) for s3, else SimCBM, around a new native drive."""
-    if protocol != "s3":
-        return SimCBM(native(model, device, **drive_kw), dev=device)
+    """Burst X on a timed 1541 with line rise."""
+    if protocol != "s3" or model != "1541":
+        raise ValueError("s3 needs a 1541")
     drive_kw.setdefault("rise_us", 0.5)
     return SimX(native(model, device, **drive_kw), device)
 
@@ -705,12 +552,8 @@ def make(model="1541", cyc=1.0, rise=0.5, peers=0, dev=8, **kw):
 
 
 def report(cyc):
-    """Derived offsets and margins for one drive clock (per-byte and burst)."""
-    t = Timing(cyc=cyc)
+    """Derived offsets and margins for burst X."""
     r = {"cyc_us": cyc}
-    for k in ("sample", "send_margin", "drive", "recv_margin"):
-        r[k + "_us"] = [round(float(x), 3) for x in getattr(t, k)]
-    r["avr_cycles"] = t.avr_cycles()
     b = BurstTiming(round(16 * cyc))
     r["burst"] = {
         "sample": list(b.sample),
@@ -725,7 +568,7 @@ def report(cyc):
 def main(argv=None):
     """Print the derived timing table."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--cyc", type=float, nargs="*", default=[1.0, 0.5])
+    ap.add_argument("--cyc", type=float, nargs="*", default=[1.0])
     for cyc in ap.parse_args(argv).cyc:
         print(report(cyc))
 

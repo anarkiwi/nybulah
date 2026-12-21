@@ -18,7 +18,7 @@ from . import stream as fmt
 from .iec import IEC_ATN, IEC_CLOCK, IEC_SRQ
 from .sim import IdleDOSDrive, IdleFastDrive
 from .simx import AVR_FOUND, AVR_HZ, AVR_POLL, AVR_RISE, AVR_SYNC, FOUND_AT
-from .simx import SimX, XError, timed
+from .simx import TimedBus, XError, timed
 
 SRQ_U = 2  # cycles per CNT phase: timer A latch 1
 SRQ_LAST = 15 * SRQ_U  # first fall of a byte to its last rise
@@ -131,8 +131,8 @@ class SrqTiming:
         return AVR_HZ / (SRQ_SEND * self.f), AVR_HZ / self.period
 
 
-class SimSRQ(SimX):
-    """SimX plus the SRQ transfers (srq_*, srq2_* at 2 MHz); data_skew
+class SimSRQ(TimedBus):
+    """Timed SRQ transfers (srq_*, srq2_* at 2 MHz); data_skew
     (us) delays the adapter's DATA changes against its SRQ changes."""
 
     def __init__(self, drive, dev=8, timing=None, seed=0, **kw):
@@ -146,7 +146,7 @@ class SimSRQ(SimX):
             return self.streaming
         if protocol in ("srq", "s4"):
             return True
-        return super().supports(protocol)
+        return False
 
     def _srq_timing(self, f):
         return SrqTiming(f or round(16 * self.timing.cyc))

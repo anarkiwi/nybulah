@@ -1,7 +1,6 @@
 """Host side of the drive-resident command loop (drive/monitor.s)."""
 
 import contextlib
-import re
 import struct
 import time
 
@@ -12,7 +11,7 @@ from xumer import stream as framing
 
 from .bus import DriveUnresponsive, answers, recover
 from .drivecode import drivecode, program_names
-from .fastx import PA_2MHZ, SrqLink, XBLink, XLink
+from .fastx import PA_2MHZ, SrqLink, XBLink
 from .iec import IEC_ATN, IEC_CLOCK, IEC_DATA
 from .link import (
     BASE,
@@ -22,8 +21,7 @@ from .link import (
     BusError,
     DriveLost,
     HandshakeTimeout,
-    S1Link,
-    S2Link,
+    protocol_for,
 )
 from .ramprobe import identify_model
 
@@ -55,30 +53,27 @@ class BusNotIdle(BusError):
 RECOVERABLE = (BusError, XumerError)
 
 
+LINKS = {"s3": XBLink, "s4": SrqLink}
+
+
 def protocols():
     """Protocols with an assembled monitor available."""
-    return tuple(
-        sorted(
-            {
-                m[1]
-                for n in program_names()
-                if (m := re.match(r"monitor_(s\d+)\.bin$", n))
-            }
-        )
-    )
+    names = program_names()
+    return tuple(p for p, link in LINKS.items() if f"{link.code_name}.bin" in names)
 
 
 def supported(cbm, protocol):
-    """Whether a monitor binary exists for protocol and cbm can speak it."""
+    """Whether the adapter can speak the selected protocol."""
     if isinstance(cbm, Adapter):
         return bool(cbm.caps & {"s3": Caps.xb, "s4": Caps.srq}.get(protocol, Caps(0)))
     if protocol not in protocols():
         return False
     probe = getattr(cbm, "supports", None)
-    return probe(protocol) if probe else hasattr(cbm, f"{protocol}_read")
-
-
-LINKS = {"s1": S1Link, "s2": S2Link, "s3": XLink, "s4": SrqLink}
+    return (
+        probe(protocol)
+        if probe
+        else hasattr(cbm, f"{LINKS[protocol].speeds[False]}_read")
+    )
 
 
 def model_of(cbm, dev):
@@ -94,25 +89,10 @@ def code_suffix(model):
     return "_1581" if model == "1581" else ""
 
 
-def link_class(cbm, protocol, model=None):
-    """The link for protocol: s3 uses burst X when adapter and drive code allow; a
-    1581 has burst X only (its per-byte X monitor does not fit beside its CIA code)."""
-    suffix = code_suffix(model)
-    if protocol == "s3" and f"{XBLink.code_name}{suffix}.bin" in program_names():
-        probe = getattr(cbm, "supports", None)
-        if probe("xb") if probe else hasattr(cbm, "xb_read"):
-            return XBLink
-    if protocol == "s3" and suffix:
-        raise ValueError("s3 on a 1581 needs burst X")
-    return LINKS[protocol]
-
-
 class Monitor:  # pylint: disable=too-many-instance-attributes
     """Upload, start and talk to the monitor on one drive.
 
-    S1 and S3 (X) use only CLK/DATA and tolerate other
-    DOS-idle drives on the bus; S2 strobes ATN, so every other drive must be
-    off the bus or parked. A per-protocol link does handshakes and blocks. The drive
+    Use XB on a 1541 and SRQ on a 1571 or 1581. The drive
     returns to DOS after WATCHDOG_S stalled mid-command or WATCHDOG_IDLE_S
     between commands; a command after idle_s idle restarts the monitor first
     (a 1571 at 2 MHz halves the drive's windows, so halve idle_s there). The
@@ -126,18 +106,24 @@ class Monitor:  # pylint: disable=too-many-instance-attributes
         self,
         cbm,
         dev,
-        protocol="s1",
+        protocol=None,
         code=None,
         timeout=2.0,
         idle_s=0.9 * WATCHDOG_IDLE_S,
         clock=time.monotonic,
     ):
+        self.model = model_of(cbm, dev)
+        expected = protocol_for(self.model) if self.model else protocol
+        if protocol is None:
+            protocol = expected
+        if protocol != expected and protocol in LINKS:
+            need = "a 1541" if protocol == "s3" else "a 1571 or 1581"
+            raise ValueError(f"device {dev}: {protocol} needs {need}")
         if not supported(cbm, protocol):
             raise ValueError(f"protocol {protocol} is not available here")
         self.cbm, self.dev, self.protocol = cbm, dev, protocol
-        self.model = model_of(cbm, dev)
-        cls = link_class(cbm, protocol, self.model)
-        name = getattr(cls, "code_name", f"monitor_{protocol}")
+        cls = LINKS[protocol]
+        name = cls.code_name
         name += code_suffix(self.model)
         self.code = code if code is not None else drivecode(name)
         self.link = cls(self)
@@ -184,10 +170,6 @@ class Monitor:  # pylint: disable=too-many-instance-attributes
         self.running = True
         self._last = self.clock()
 
-    def alive(self):
-        """Whether the drive still looks alive (no watchdog exit)."""
-        return self.link.alive()
-
     def restart(self):
         """Stop (or recover) and start afresh, opening a new idle window."""
         try:
@@ -211,9 +193,6 @@ class Monitor:  # pylint: disable=too-many-instance-attributes
                 )
             self.restart()
         with self.guard(self.describe(payload)):
-            if not self.alive():
-                self.running = False
-                raise HandshakeTimeout("drive left the monitor")
             self.link.send(payload)
             data = b"" if size is None else self.link.response(size)
         self._last = self.clock()
@@ -250,7 +229,7 @@ class Monitor:  # pylint: disable=too-many-instance-attributes
         reset (DOS no longer matches its device number), end the session and
         raise DriveLost saying why."""
         holder, self.holding = self.holding, None
-        getattr(self.link, "drive_reset", lambda: None)()
+        self.link.drive_reset()
         try:
             status = self.recover()
         except DriveUnresponsive as e:
@@ -269,7 +248,7 @@ class Monitor:  # pylint: disable=too-many-instance-attributes
         self._last = self.clock()
 
     def set_fast(self, fast):
-        """Run a 1571 at 2 MHz (True) or 1 MHz; only the s3 and s4 links support it.
+        """Run a 1571 at 2 MHz (True) or 1 MHz; only SRQ supports switching.
         A 1581 always runs at 2 MHz: True is accepted, False refused."""
         if self.model == "1581":
             if not fast:
@@ -287,9 +266,6 @@ class Monitor:  # pylint: disable=too-many-instance-attributes
         if self.model != "1581" and self.link.fast != self.dos_fast:
             self.set_fast(self.dos_fast)
         self.running = False
-        if not self.alive():
-            self.cbm.iec_release(IEC_ATN | IEC_CLOCK | IEC_DATA)
-            return
         try:
             self.link.send(b"Q")
         except HandshakeTimeout:

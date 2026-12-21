@@ -1,4 +1,4 @@
-; 1581 streaming capture (xum1541 firmware v12 framing): runs a list of WD177x
+; 1581 streaming capture: runs a list of WD177x
 ; commands and sends every byte the WD delivers out through the 8520 shift
 ; register as it arrives, with no host handshake, plus metadata with CLK
 ; asserted at the byte's bit 7 (the adapter samples CLK 4 to 14 cycles after
@@ -36,7 +36,7 @@
 ;
 ; Rules, t = 0 at an SDR write (protocol.md):
 ; - SDR writes 40 or more cycles apart: the 8520's shifter is idle (it flags
-;   a byte done within 39 on the 1571's 6526; ciaprobe_1581 measures it);
+;   a byte done within 39 on the 1571's 6526);
 ; - a WD byte is read from the data register within 41 cycles of its DRQ
 ;   (the WD drops it sooner than a byte time: docs/hardware.md), X carrying
 ;   it to its write;

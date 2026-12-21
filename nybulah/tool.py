@@ -6,6 +6,8 @@ import contextlib
 from xumer.adapter import Adapter
 from xumer.errors import DeviceNotPresent
 
+from .link import protocol_for
+
 
 def adapter_model(cbm, dev):
     """DOS banner or ROM identification, cached by device for this session."""
@@ -31,11 +33,12 @@ def run(module, args, cbm=None):
     with contextlib.closing(cbm):
         for field in ("transport", "protocol"):
             if hasattr(args, field) and getattr(args, field) is None:
-                if isinstance(cbm, Adapter):
-                    protocol = "s3" if adapter_model(cbm, args.dev) == "1541" else "s4"
-                else:
-                    protocol = getattr(args, "sim_protocol", "s1")
-                setattr(args, field, protocol)
+                model = (
+                    adapter_model(cbm, args.dev)
+                    if isinstance(cbm, Adapter)
+                    else cbm.drive.model
+                )
+                setattr(args, field, protocol_for(model))
         return module.execute(args, cbm)
 
 
