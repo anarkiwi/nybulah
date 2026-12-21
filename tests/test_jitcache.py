@@ -23,7 +23,7 @@ def write_pkg(root, k):
     pkg = root / "pkg"
     pkg.mkdir(exist_ok=True)
     (pkg / "__init__.py").write_text("")
-    (pkg / "a.py").write_text(textwrap.dedent("""
+    source = """
             from numba import njit
             from .b import K
             from pkg.c import twice
@@ -31,7 +31,8 @@ def write_pkg(root, k):
             @njit(cache=True)
             def f():
                 return twice(K)
-            """))
+            """
+    (pkg / "a.py").write_text(textwrap.dedent(source))
     (pkg / "c.py").write_text(
         "from numba import njit\n\n@njit(cache=True)\ndef twice(x):\n    return 2 * x\n"
     )
@@ -58,7 +59,7 @@ def run(pkg):
 
 def test_closure_of_simhost():
     names = {f.name for f in jitcache.closure(jitcache.ROOT / "simhost.py")}
-    assert {"simhost.py", "sim.py", "opencbm.py"} <= names
+    assert {"simhost.py", "sim.py", "iec.py"} <= names
     assert "cli.py" not in names
 
 

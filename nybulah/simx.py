@@ -1,4 +1,4 @@
-"""Timed co-simulation of X (drive/proto_x.inc) and burst X (proto_xb.inc) with xum1541.
+"""Timed co-simulation of X (drive/proto_x.inc) and burst X (proto_xb.inc).
 
 Times in us on a native drive's timed wires: the X adapter's line changes go on them at
 their times and it samples them with ``lines_at``; burst X runs as host programs
@@ -17,10 +17,11 @@ import numpy as np
 from vagrant_moses import hostprog as hp
 from vagrant_moses.drive import WATCHED_MASK
 from vagrant_moses.iec import LINES
+from xumer.errors import XumerError
 
 from . import adapterprog as prog
-from .opencbm import IEC_CLOCK, IEC_DATA, OpenCBMError
-from .sim import IEC_LOW, PA_2MHZ, VIA1, Bus, HostGone, IdleDOSDrive, bits
+from .iec import IEC_CLOCK, IEC_DATA
+from .sim import PA_2MHZ, VIA1, Bus, HostGone, IdleDOSDrive, bits
 from .sim import make as make_drive
 from .simhost import SimCBM
 
@@ -47,7 +48,7 @@ DRIVE_KW = ("read_jitter", "disk", "halftrack", "expansion", "wd")
 SRQ_LINE = LINES["srq"]
 
 
-class XError(OpenCBMError):
+class XError(XumerError):
     """The adapter gave up on an X transfer; partial holds the bytes moved."""
 
     def __init__(self, msg, partial=b""):
@@ -155,7 +156,7 @@ def out_banks(k):
 
 @dataclasses.dataclass(frozen=True)
 class BurstTiming:
-    """Firmware v10 burst offsets in adapter clocks (x.c X_SAMPLE/X_CHANGE).
+    """Burst offsets in adapter clocks (x.c X_SAMPLE/X_CHANGE).
 
     f: clocks per drive cycle (16 at 1 MHz, 8 at 2 MHz); offsets count from the SYNC
     poll, byte i adds i periods, against XB_SEND/XB_RECV (drive cycles after SYNC).
@@ -245,7 +246,7 @@ class BurstTiming:
 
 
 class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
-    """SimCBM plus the xum1541 X model (x_*, x2_* at 2 MHz) and burst X (xb_*, xb2_*).
+    """SimCBM plus the X model (x_*, x2_* at 2 MHz) and burst X (xb_*, xb2_*).
 
     skew shifts adapter offsets; ppm, the adapter's clock error, its burst clocks; faults:
     byte ordinal -> (pair, line) flipped; pause: byte ordinal -> wait (us) before go;
@@ -260,7 +261,7 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         timeout_us = kw.pop("timeout_us", Timing.timeout)
         self.timing = timing or Timing(self.cyc, slice=slice_us, timeout=timeout_us)
         self.rng = np.random.default_rng(seed)
-        self.firmware = kw.pop("firmware", 10)
+        self.burst = kw.pop("burst", True)
         if kw:
             raise TypeError(f"unexpected {sorted(kw)}")
         self.skew, self.ppm, self.faults, self.pause = 0.0, 0.0, {}, {}
@@ -288,9 +289,9 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
     out_ready = staticmethod(out_ready)
 
     def supports(self, protocol):
-        """Whether this adapter speaks protocol ("xb" needs firmware 10)."""
+        """Whether this adapter speaks protocol."""
         if protocol == "xb":
-            return self.firmware >= 10
+            return self.burst
         return hasattr(self, f"{protocol}_read")
 
     def level(self, t):
@@ -483,16 +484,15 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         """Prepared go and SYNC wait, retract and next slice tables, each then found."""
         poll, part = prog.clocks(self.timing.poll), prog.clocks(self.timing.slice)
         grace = prog.clocks(GRACE * self.timing.cyc)
-        g, w = IEC_LOW[go], IEC_LOW[line]
         head = [
-            (hp.OUT, g, 0),
-            hp.wait(w, 0, 0, poll, part // poll + 1),
-            hp.wait(w, w, 0, poll, part // poll + 1, cont=True),
+            (hp.OUT, go, 0),
+            hp.wait(line, 0, 0, poll, part // poll + 1),
+            hp.wait(line, line, 0, poll, part // poll + 1, cont=True),
         ]
         retract = [
             (hp.AT, part),
-            (hp.OUT, 0, g),
-            hp.wait(w, w, part, poll, grace // poll + 1),
+            (hp.OUT, 0, go),
+            hp.wait(line, line, part, poll, grace // poll + 1),
         ]
         again = [(hp.AT, part + grace), (hp.MARK, 0, 1)]
         found = list(found)
@@ -546,7 +546,7 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
     @staticmethod
     def _found(go):
         """Rows releasing go after the SYNC detection."""
-        return [(hp.AT, FOUND_AT), (hp.OUT, 0, IEC_LOW[go])]
+        return [(hp.AT, FOUND_AT), (hp.OUT, 0, go)]
 
     @staticmethod
     def _xb_read_tables(bt, skew):
@@ -705,7 +705,7 @@ def make(model="1541", cyc=1.0, rise=0.5, peers=0, dev=8, **kw):
 
 
 def report(cyc):
-    """Derived offsets and margins for one drive clock (v9 and burst)."""
+    """Derived offsets and margins for one drive clock (per-byte and burst)."""
     t = Timing(cyc=cyc)
     r = {"cyc_us": cyc}
     for k in ("sample", "send_margin", "drive", "recv_margin"):

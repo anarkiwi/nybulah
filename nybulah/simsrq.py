@@ -1,4 +1,4 @@
-"""Timed co-simulation of SRQ fast serial (drive/proto_srq.inc) with xum1541 firmware v11.
+"""Timed co-simulation of SRQ fast serial (drive/proto_srq.inc) on a simulated adapter.
 
 The adapter times each drive -> host byte from its first SRQ fall and samples DATA
 mid-window; towards the drive it clocks SRQ at a fixed bit and byte period. SrqTiming
@@ -15,7 +15,7 @@ from xumer.spec import SPEC
 
 from . import adapterprog as prog
 from . import stream as fmt
-from .opencbm import IEC_ATN, IEC_CLOCK, IEC_SRQ
+from .iec import IEC_ATN, IEC_CLOCK, IEC_SRQ
 from .sim import IdleDOSDrive, IdleFastDrive
 from .simx import AVR_FOUND, AVR_HZ, AVR_POLL, AVR_RISE, AVR_SYNC, FOUND_AT
 from .simx import SimX, XError, timed
@@ -23,13 +23,11 @@ from .simx import SimX, XError, timed
 SRQ_U = 2  # cycles per CNT phase: timer A latch 1
 SRQ_LAST = 15 * SRQ_U  # first fall of a byte to its last rise
 SRQ_GMIN, SRQ_GMAX = 7, 14  # drive: last rise to the next byte's first fall
-CIA_FLAG_MAX = 39  # latest ICR flag after an SDR write on a 1571: 45 cycles/byte at v11
+CIA_FLAG_MAX = 39
 SRQ_SEND = CIA_FLAG_MAX + 1  # drive cycles per sent byte (proto_srq.inc SR_PERIOD)
 SRQ_RLOOP = 39  # drive receive loop: cycles between ICR polls once behind
 SRQ_POLL = 5  # adapter clocks per in-burst SRQ poll
 SRQ_ENCODE = 3  # adapter clocks to build a bit's port value
-FIRMWARE = 11
-STREAM_FIRMWARE = 12
 SR_PERIOD = SRQ_SEND  # drive/stream.s: cycles between SDR writes
 USB_BANK = SPEC["usb"]["bank_bytes"]
 # A 32-byte full-speed bulk IN transaction: token, data (SYNC PID data CRC16 EOP)
@@ -44,7 +42,7 @@ STREAM_ATN_US = SPEC["budgets"]["atn_hold_max_us"]
 
 @dataclasses.dataclass(frozen=True)
 class SrqTiming:
-    """Firmware v11 SRQ clocks (16 per us) at f clocks per drive cycle.
+    """SRQ clocks (16 per us) at f clocks per drive cycle.
 
     Reads centre each sample and the next byte's first poll in their windows; writes
     give the DATA set-up and hold sides of every bit the tightest 2 MHz read slack
@@ -134,21 +132,20 @@ class SrqTiming:
 
 
 class SimSRQ(SimX):
-    """SimX plus the firmware v11 SRQ transfers (srq_*, srq2_* at 2 MHz); data_skew
+    """SimX plus the SRQ transfers (srq_*, srq2_* at 2 MHz); data_skew
     (us) delays the adapter's DATA changes against its SRQ changes."""
 
     def __init__(self, drive, dev=8, timing=None, seed=0, **kw):
-        kw.setdefault("firmware", FIRMWARE)
+        self.streaming = kw.pop("streaming", False)
         super().__init__(drive, dev, timing, seed, **kw)
         self.data_skew = 0.0
 
     def supports(self, protocol):
-        """Whether this adapter speaks protocol ("srq"/"s4" need firmware 11,
-        "stream" 12)."""
+        """Capabilities of the simulated adapter."""
         if protocol == "stream":
-            return self.firmware >= STREAM_FIRMWARE
+            return self.streaming
         if protocol in ("srq", "s4"):
-            return self.firmware >= FIRMWARE
+            return True
         return super().supports(protocol)
 
     def _srq_timing(self, f):
@@ -210,8 +207,8 @@ class SimSRQ(SimX):
         The host drains one 32-byte packet per packet_us; frame is the clock of the
         poll after each byte that must see SRQ high (default: the latest allowed).
         """
-        if self.firmware < STREAM_FIRMWARE:
-            raise XError("firmware lacks streaming")
+        if not self.streaming:
+            raise XError("adapter lacks streaming")
         st, skew = self._srq_timing(8), prog.clocks(self.skew)
         frame = (st.frame[1] if frame is None else frame) + skew
         found, body = self._prepared(

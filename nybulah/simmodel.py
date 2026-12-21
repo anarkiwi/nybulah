@@ -11,7 +11,7 @@ from . import r1581, simsrq
 from .link import WATCHDOG_IDLE_S
 from .simdisk import place_head
 from .xhost import Monitor
-from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA
+from .iec import IEC_ATN, IEC_CLOCK, IEC_DATA
 from .simx import XError, XTimeout
 
 
@@ -113,7 +113,7 @@ def stream_drive(media, cylinder=0, dev=9):
     cbm = simsrq.make(
         model="1581",
         dev=dev,
-        firmware=12,
+        streaming=True,
         disk=media,
         timeout_us=WATCHDOG_IDLE_S * 1e6,
     )

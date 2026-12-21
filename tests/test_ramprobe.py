@@ -2,9 +2,9 @@ import json
 
 import numpy as np
 import pytest
+from xumer.errors import XumerError
 
 from nybulah import ramprobe
-from nybulah.opencbm import OpenCBMError
 from nybulah.sim import make
 from nybulah.simhost import SimCBM
 
@@ -116,7 +116,7 @@ def test_rejects_bad_arguments():
             ramprobe.probe(cbm, 8, "1541", **kw)
     with pytest.raises(ValueError, match="256"):
         ramprobe.probe(cbm, 8, "1541", start=0, block=0x80, offset=0x10)
-    with pytest.raises(OpenCBMError):
+    with pytest.raises(XumerError):
         ramprobe.probe(cbm, 9)
 
 

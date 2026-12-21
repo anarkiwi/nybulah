@@ -1,4 +1,4 @@
-"""xum1541 burst loops as vagrant-moses host programs: line masks, adapter clocks and
+"""IEC burst loops as vagrant-moses host programs: line masks, adapter clocks and
 periodic write schedules (vagrant-moses docs/drives.md, "Host programs").
 
 A program counts whole adapter clocks from its origin; a crystal error of ppm runs the
@@ -10,11 +10,10 @@ import functools
 
 from vagrant_moses import hostprog as hp
 
-from .opencbm import IEC_CLOCK, IEC_DATA, IEC_SRQ
-from .sim import IEC_LOW
+from .iec import IEC_CLOCK, IEC_DATA, IEC_SRQ
 
 CLOCK_HZ = hp.CLOCK_HZ
-CLK, DATA, SRQ = IEC_LOW[IEC_CLOCK], IEC_LOW[IEC_DATA], IEC_LOW[IEC_SRQ]
+CLK, DATA, SRQ = IEC_CLOCK, IEC_DATA, IEC_SRQ
 
 
 def clocks(us):

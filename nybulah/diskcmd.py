@@ -11,7 +11,7 @@ from vagrant_moses.images.g64 import write_g64
 
 from . import disk, disk1581, r1581, rawdisk
 from .formats.image import load as load_image
-from .monitor import open_session as Monitor, protocols, resolve, supported
+from .monitor import open_session as Monitor, protocols, supported
 from .nibbler import Nibbler, TrackError
 from .ramprobe import identify_model
 
@@ -55,7 +55,7 @@ def _session(args, cbm, write):
     )
     if kind in FORMATS and raw_only:
         raise ValueError("--align and --halftracks need a raw image")
-    if not supported(cbm, resolve(cbm, args.transport)):
+    if not supported(cbm, args.transport):
         raise ValueError(f"transport {args.transport} is not available here")
     model = identify_model(cbm, args.dev)
     if kind in NEEDS and model != NEEDS[kind]:

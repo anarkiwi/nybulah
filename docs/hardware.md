@@ -322,60 +322,19 @@ docker build --target runtime -t nybulah .
 mkdir -p artifacts
 ```
 
-## Legacy transport measurements
+## Monitor transport checks
 
-The S1, S2 and per-byte X procedures below document earlier firmware.
-Use the xumer checklist above for new hardware runs.
-
-## S1, both drives powered
-
-```sh
-docker run --rm --device=/dev/bus/usb -v "$PWD/artifacts:/data/artifacts" nybulah hwcheck --devs 8 10
-```
-
-## S2, one drive powered
-
-S2 strobes ATN, so every other drive must be switched off:
+The full xumer firmware supports XB on a 1541 and SRQ on a 1571 or 1581.
+The CLI selects the transport by drive model. A missing capability fails the
+operation. Use `--fast` to include the 1571 benchmark at 2 MHz.
 
 ```sh
-docker run --rm --device=/dev/bus/usb -v "$PWD/artifacts:/data/artifacts" nybulah hwcheck --devs 10 --s2
+docker run --rm --device=/dev/bus/usb nybulah bench --dev 8 --size 8192 --reps 100
+docker run --rm --device=/dev/bus/usb nybulah bench --dev 8 --size 8192 --reps 100 --fast
 ```
 
-## S3 (X protocol), both drives powered
-
-S3 needs xum1541 firmware v9 or later and the plugin this image builds by
-default (`OPENCBM_SOURCE=git`, pinned to OpenCBM branch `xum1541-stream`). With firmware
-v10 it uses burst X ([protocol.md](protocol.md)); with v9 it falls back to
-per-byte X. A local OpenCBM tree can be used instead:
-
-```sh
-docker build --build-arg OPENCBM_SOURCE=local --build-context opencbm=../OpenCBM --target runtime -t nybulah .
-```
-
-It uses only CLK/DATA, so other drives can stay on; with older firmware or the
-stock plugin the step is recorded as skipped:
-
-```sh
-docker run --rm --device=/dev/bus/usb -v "$PWD/artifacts:/data/artifacts" nybulah hwcheck --devs 8 10 --proto s3
-```
-
-## S4 (1571 SRQ fast serial)
-
-S4 needs firmware v11 or later (below) and a plugin from the same tree; the
-image's default plugin is v14's.
-
-Only a 1571 runs it (a 1541 is skipped with "s4 needs a 1571"); other drives
-stay powered. `--fast` adds a second bench of s3/s4 with the 1571 at 2 MHz:
-
-```sh
-docker run --rm --device=/dev/bus/usb -v "$PWD/artifacts:/data/artifacts" nybulah hwcheck --devs 8 10 --proto s3 --proto s4 --fast
-docker run --rm --device=/dev/bus/usb nybulah bench --dev 8 --protocol s4 --size 8192 --reps 100
-docker run --rm --device=/dev/bus/usb nybulah bench --dev 8 --protocol s4 --size 8192 --reps 100 --fast
-```
-
-`bench` addresses `$8000` by default; on a 1571 pass `--addr 0x6000`. Look
-for `errors` 0 and `rejects` (block retries) 0. To probe the USB bank
-boundaries, repeat with `--size` 31, 32, 33, 63, 64, 65.
+Check that `errors` and `rejects` are zero. To probe USB bank boundaries,
+repeat with `--size` 31, 32, 33, 63, 64 and 65.
 
 ### s4 timing probes
 

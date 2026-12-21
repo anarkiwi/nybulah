@@ -16,9 +16,9 @@ from xumer.fake import MODEL_OPS, FakeApp, FakeBackend, FakeBoard, Outcome
 from xumer.fakebus import FakeIec
 from xumer.models import FakeClock
 
-from .sim import EXPANSION, IEC_LOW, Bus
+from .sim import EXPANSION, Bus
 from .simmodel import TimedDrive
-from .simsrq import STREAM_FIRMWARE, SimSRQ
+from .simsrq import SimSRQ
 from .simx import SimX
 
 BUS_LINES = 0x1F
@@ -209,7 +209,7 @@ class Rig:  # pylint: disable=too-many-instance-attributes
         if model == "1541":
             sim = SimX(drive, unit, **kw)
         else:
-            sim = SimSRQ(drive, unit, firmware=STREAM_FIRMWARE, **kw)
+            sim = SimSRQ(drive, unit, streaming=True, **kw)
         return Transfer(drive, sim, TimedDrive(sim, FakeIec()))
 
     def snapshot(self):
@@ -337,6 +337,6 @@ class Rig:  # pylint: disable=too-many-instance-attributes
         sim._go = False  # pylint: disable=protected-access
         data, outcome = part.timed.transfer(op, flags, out, in_len, None)
         self.bus.t = max(self.bus.t, sim.now, part.drive.now_us)
-        self.bus.out = IEC_LOW[sim.bus.host_lines]
+        self.bus.out = sim.bus.host_lines
         seconds = max(self.due() - now, 0.0)
         return data, dataclasses.replace(outcome, seconds=seconds)

@@ -7,7 +7,9 @@ from adapterref import install
 from test_proto_srq import init_dos
 from test_r1581 import mfm_media, sectors
 from xsim import rand
+from vagrant_moses.iec import LINES
 from vagrant_moses.images.sector import SectorError, decode_track
+from xumer.constants import Lines
 from xumer.errors import TransferError, XumerTimeout
 from xumer.monitor import MonitorError, OP_R, OP_W
 
@@ -18,11 +20,17 @@ from nybulah.nibbler import Nibbler
 from nybulah.simdisk import g64_media
 from nybulah.simmodel import adapter_for, stream_drive
 from nybulah.xhost import Monitor
-from nybulah.opencbm import IEC_CLOCK, IEC_DATA, IEC_SRQ
+from nybulah.iec import IEC_CLOCK, IEC_DATA, IEC_SRQ
 from nybulah.sim import reset
 from nybulah.simsrq import USB_PACKET_US, UsbIn
 
 CLOCK_US = 1 / 16
+
+
+def test_native_line_masks():
+    assert {line.name.lower(): int(line) for line in Lines} == {
+        name: 1 << bit for name, bit in LINES.items()
+    }
 
 
 def same(native, ref):
@@ -302,7 +310,7 @@ def test_monitor_stops_and_restarts_after_reset(model):
 
 
 def test_1571_nibbler_stream_through_xumer(g64):
-    _, mon = session("1571", disk=g64_media(g64), halftrack=36, firmware=12)
+    _, mon = session("1571", disk=g64_media(g64), halftrack=36, streaming=True)
     with mon.cbm:
         with Nibbler(mon, "1571", spinup_s=0, sleep=lambda _: None) as nib:
             cap = nib.stream(36)

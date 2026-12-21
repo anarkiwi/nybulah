@@ -1,4 +1,4 @@
-"""Commodore 1541/1571 nibbler over OpenCBM without a parallel cable."""
+"""Commodore 1541/1571 nibbler over xumer without a parallel cable."""
 
 from . import jitcache
 
