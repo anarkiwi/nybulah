@@ -11,7 +11,7 @@ from xumer.stream import StreamResult
 
 from .drivecode import MONITORS, entry, program_code
 from .bus import DriveUnresponsive
-from .link import BusError, DriveLost, WATCHDOG_IDLE_S
+from .link import BusError, DriveLost, WATCHDOG_IDLE_S, protocol_for
 
 
 @cache
@@ -32,7 +32,7 @@ class Monitor:  # pylint: disable=too-many-instance-attributes
         self.cbm, self.dev, self.model = adapter, dev, model
         self.session = monitor.Monitor(adapter, programs(model), dev, model)
         self.code = self.session.code.find(model, "monitor").data
-        self.protocol = "s3" if model == "1541" else "s4"
+        self.protocol = protocol_for(model)
         self.clock = adapter.clock.monotonic
         self.running = False
         self.holding = None

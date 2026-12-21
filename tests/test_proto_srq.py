@@ -4,10 +4,10 @@ import struct
 
 import numpy as np
 import pytest
-from xsim import check_round_trip, vanish_mid_block, ZP, rand
+from xsim import check_round_trip, vanish_mid_block, ZP, rand, reference_sum
 
 from nybulah import bench, simsrq, simx
-from nybulah.fastx import ChecksumError, SrqLink, XBLink, xsum
+from nybulah.fastx import ChecksumError, SrqLink, XBLink
 from nybulah.monitor import CLOCK_HZ, WATCHDOG_S, Monitor
 from nybulah.iec import IEC_CLOCK, IEC_DATA, IEC_SRQ
 from nybulah.sim import CIA_1581 as CIA
@@ -170,27 +170,6 @@ def test_send_period_too_short_for_the_cia_is_caught():
         session(True, delay=SRQ_SEND - SRQ_LAST + 1)
 
 
-@pytest.mark.parametrize("delay", (0, 3, 8))
-def test_cia_probe_finds_the_flag(delay):
-    """drive/ciaprobe.s: the flag shows one underflow after the start delay plus the
-    eight bits, at either timer phase."""
-    cbm = simx.make("1571", rise=1.0, dev=9, delay=delay)
-    d = cbm.drive
-    before = (d.peek(CIA + 14), latch(d))
-    mon = Monitor(cbm, 9, "s3")
-    mon.start()
-    out = bench.cia_flag(mon)
-    mon.stop()
-    cbm.settle()
-    assert (d.peek(CIA + 14), latch(d)) == before
-    flag = SRQ_LAST + delay + np.array([1, 2])
-    assert sorted(out["first"]) == flag.tolist()
-    for phase, row in enumerate(out["table"]):
-        assert row == [
-            int(out["k0"] + k >= out["first"][phase]) for k in range(len(row))
-        ]
-
-
 @pytest.mark.parametrize("fast", CLOCKS)
 def test_sweep_fits_the_drive_bound_rate(fast):
     """On the adapter's clock, the per-byte slope is the send period plus the burst
@@ -291,10 +270,14 @@ def test_corrupt_bit_is_retried(op):
     assert mon.link.rejects == 1
 
 
-def test_check_is_xsum_over_command_and_data():
+def test_check_covers_command_and_data():
     cmd, data = b"R\0\x60\x04\0", rand(4)
-    assert SrqLink.check(cmd, sent=data) == xsum(cmd + data) == SrqLink.check(cmd, data)
-    assert XBLink.check(cmd, sent=data) != xsum(cmd + data)
+    assert (
+        SrqLink.check(cmd, sent=data)
+        == reference_sum(cmd + data)
+        == SrqLink.check(cmd, data)
+    )
+    assert XBLink.check(cmd, sent=data) != reference_sum(cmd + data)
 
 
 @pytest.mark.parametrize("op", [b"R", b"W"])
@@ -366,12 +349,11 @@ def test_refused_on_a_1541():
         Monitor(cbm, 9, "s4")
 
 
-def test_missing_srq_requires_explicit_transport():
+def test_missing_srq_is_rejected():
     cbm = simsrq.make(dev=9)
-    cbm.supports = lambda protocol: protocol in ("s3", "xb")
+    cbm.supports = lambda protocol: False
     with pytest.raises(ValueError, match="s4 is not available"):
         Monitor(cbm, 9, "s4")
-    assert isinstance(Monitor(cbm, 9, "s3").link, XBLink)
 
 
 def test_timing_report(capsys):
@@ -383,3 +365,11 @@ def test_timing_report(capsys):
     assert SrqTiming(16).sample[0] == 37 and SrqTiming(16).start == 541
     assert (SrqTiming(16).bit, SrqTiming(16).low) == (83, 33)
     assert min(r["margin_200ppm_us"]) > 0.3
+
+
+@pytest.mark.parametrize("model", ["1571", "1581"])
+def test_xb_rejected_even_when_adapter_supports_both(model):
+    cbm = simsrq.make(model=model, dev=9)
+    cbm.supports = lambda protocol: True
+    with pytest.raises(ValueError, match="s3 needs a 1541"):
+        Monitor(cbm, 9, "s3")

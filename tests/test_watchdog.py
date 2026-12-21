@@ -17,6 +17,7 @@ from nybulah.iec import IEC_DATA
 from nybulah.sim import VIA1, Bus, HostGone, SimTimeout, make, reset
 from nybulah.simx import adapter
 from nybulah.simhost import SimCBM
+from nybulah.simx import SimX
 
 TIMEOUT = CLOCK_HZ * WATCHDOG_S
 IDLE = CLOCK_HZ * WATCHDOG_IDLE_S
@@ -31,15 +32,15 @@ def via_state(d):
     return d.peek(ACR), d.peek(IER) & 0x7F, d.peek(T1L) | d.peek(T1L + 1) << 8
 
 
-def armed(proto, model="1541", **kw):
-    cbm = adapter(proto, model, device=10)
+def armed(**kw):
+    cbm = adapter("s3", device=10)
     d = cbm.drive
     d.write(0x30, ZP)
     acr, ier, latch = VIA
     d.write(T1L, latch.to_bytes(2, "little"))
     d.poke(ACR, acr)
     d.poke(IER, 0x80 | ier)
-    mon = Monitor(cbm, 10, proto, **kw)
+    mon = Monitor(cbm, 10, "s3", **kw)
     mon.start()
     assert not d.peek(IER) & 0x40 and d.peek(ACR) & 0xC0 == 0x40
     return cbm, mon
@@ -52,16 +53,15 @@ def assert_returned(d):
     assert not d.peek(IFR) & 0x40
 
 
-@pytest.mark.parametrize("proto", ["s1", "s2", "s3"])
 @pytest.mark.parametrize(
-    "op,after",
-    [(lambda m: m.write(0x8000, b"abcd"), 2), (lambda m: m.read(0x8000, 4), 6)],
+    "op",
+    [lambda m: m.write(0x8000, b"abcd"), lambda m: m.read(0x8000, 4)],
 )
-def test_host_vanishes_mid_byte(proto, op, after):
-    cbm, mon = armed(proto)
+def test_host_vanishes_mid_byte(op):
+    cbm, mon = armed()
     d = cbm.drive
     # burst X: a 5-byte command burst is atomic, so vanish in the data phase
-    cbm.unplug(max(after, 6) if proto == "s3" else after)
+    cbm.unplug(6)
     with pytest.raises(HostGone):
         op(mon)
     t0 = d.cycles
@@ -70,9 +70,8 @@ def test_host_vanishes_mid_byte(proto, op, after):
     assert_returned(d)
 
 
-@pytest.mark.parametrize("proto", ["s1", "s2", "s3"])
-def test_progress_slower_than_timeout_survives(proto):
-    cbm, mon = armed(proto)
+def test_progress_slower_than_timeout_survives():
+    cbm, mon = armed()
     cbm.gap = int(0.7 * TIMEOUT)
     mon.write(0x8000, b"\x5a\xa5")
     cbm.gap = 0
@@ -93,15 +92,14 @@ class Clock:
         return self.t
 
 
-@pytest.mark.parametrize("proto", ["s1", "s2", "s3"])
-def test_idle_window_between_commands(proto):
+def test_idle_window_between_commands():
     clock = Clock()
-    cbm, mon = armed(proto, clock=clock)
+    cbm, mon = armed(clock=clock)
     d = cbm.drive
     mon.write(0x8000, b"\x42")
     t0 = d.cycles
     cbm.idle(int(0.98 * IDLE))
-    assert not d.halted and mon.alive()
+    assert not d.halted and mon.running
     cbm.settle()
     assert 0.99 * IDLE <= d.cycles - t0 <= IDLE + 200
     assert_returned(d)
@@ -114,7 +112,7 @@ def test_idle_window_between_commands(proto):
 
 def test_long_pause_restarts_live_monitor():
     clock = Clock()
-    cbm, mon = armed("s1", clock=clock)
+    cbm, mon = armed(clock=clock)
     uploads, upload = [], cbm.upload
     cbm.upload = lambda dev, addr, data: (uploads.append(addr), upload(dev, addr, data))
     mon.write(0x8000, b"\x17")
@@ -123,20 +121,18 @@ def test_long_pause_restarts_live_monitor():
     assert mon.running and not cbm.drive.halted
 
 
-@pytest.mark.parametrize("proto", ["s2", "s3"])
-def test_drive_left_inside_window_recovers(proto):
-    cbm = adapter(proto, "1571", device=10)
+def test_drive_left_inside_window_recovers():
+    cbm = adapter("s3", device=10)
     with pytest.raises(HandshakeTimeout, match="left the monitor") as e:
-        with Monitor(cbm, 10, proto) as mon:
+        with Monitor(cbm, 10, "s3") as mon:
             reset(cbm.drive)
             mon.read(0x6000, 1)
     assert answers(e.value.recovered) and not mon.running
     assert cbm.bus.lines() == 0
 
 
-@pytest.mark.parametrize("proto", ["s1", "s2", "s3"])
-def test_stop_after_drive_exit_releases_host(proto):
-    cbm, mon = armed(proto)
+def test_stop_after_drive_exit_releases_host():
+    cbm, mon = armed()
     reset(cbm.drive)
     mon.stop()
     assert cbm.bus.lines() == 0 and not mon.running
@@ -168,21 +164,21 @@ class StuckData:
 
 def test_start_rejects_busy_bus_and_recovers():
     bus = Bus()
-    cbm = SimCBM(make(unit=10), dev=10, bus=bus)
+    cbm = SimX(make(unit=10), dev=10, bus=bus)
     StuckData(cbm)
     with pytest.raises(BusNotIdle, match="not idle") as e:
-        with Monitor(cbm, 10, "s1", timeout=0.05):
+        with Monitor(cbm, 10, "s3", timeout=0.05):
             pass
     assert answers(e.value.recovered) and cbm.drive.halted
 
 
 def test_recover_retries_reset():
-    cbm = SimCBM(make(unit=10), dev=10, resets_to_boot=2)
-    Monitor(cbm, 10, "s1").start()
+    cbm = SimX(make(unit=10), dev=10, resets_to_boot=2)
+    Monitor(cbm, 10, "s3").start()
     assert cbm.status(10).startswith("99")
     assert recover(cbm, 10, timeout=0.01).startswith("73,CBM DOS V2.6")
-    wedged = SimCBM(make(unit=9), dev=9, resets_to_boot=3)
-    Monitor(wedged, 9, "s1").start()
+    wedged = SimX(make(unit=9), dev=9, resets_to_boot=3)
+    Monitor(wedged, 9, "s3").start()
     with pytest.raises(DriveUnresponsive):
         recover(wedged, 9, timeout=0.01)
 
@@ -193,7 +189,7 @@ def test_answers():
 
 
 def test_protocols_and_unsupported():
-    assert {"s1", "s2", "s3"} <= set(protocols())
+    assert {"s3", "s4"} == set(protocols())
     with pytest.raises(ValueError):
         Monitor(SimCBM(), 8, "s3")
 

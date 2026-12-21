@@ -10,7 +10,6 @@ model selects the transport. Each uses a 16-bit block check and retry.
 | 1541 | s3 (burst X) | CLK and DATA |
 | 1571, 1581 | s4 (fast serial and streaming) | SRQ and DATA |
 
-Legacy S1, S2 and per-byte X remain available in transport simulations.
 See the [hardware checklist](hardware.md#xumer-validation-checklist) for
 setup and qualification.
 

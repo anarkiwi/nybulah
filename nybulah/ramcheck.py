@@ -22,7 +22,6 @@ from .ramprobe import identify_model
 def drive_options(ap):
     """Options of a tool that locates a drive's head and saves its captures."""
     ap.add_argument("--dev", type=int, default=8)
-    ap.set_defaults(sim_protocol="s4")
     ap.add_argument("--transport", choices=protocols(), default=None)
     ap.add_argument("--settle-ms", type=int, default=SETTLE_MS)
     ap.add_argument("--save", type=pathlib.Path, help="directory for every capture")

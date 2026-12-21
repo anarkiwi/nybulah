@@ -1,7 +1,7 @@
 ; Shift register gap probe for a 1571 (6526) or, with -D M1581=1, a 1581
 ; (8520): lone bytes after a programmed idle, sent exactly as the streams
 ; send metadata (drive/stream.s meta, drive/mfmstream.s send), with the
-; host in the firmware v12 stream receive. Called through J of monitor_s4,
+; host in the Xumer stream receive. Called through J of monitor_s4,
 ; loaded at $0300 (one block). It enters output mode as the 1581 stream
 ; does (drivers out, CRA output, input, output), sends START, then every
 ; table entry after its idle, then END, and leaves the CIA in input mode
@@ -19,7 +19,7 @@
 ;   4 ICR after (bit 1) 5 timer B high  6 timer B low   7 timer B high
 ;   8 value             9 flags        10 port after
 ; ICR after is read ICR_AT or more cycles after the SDR write: the shifter
-; flags a byte within 39 (ciaprobe), so bit 3 there says it was shifted out.
+; flags a byte within 39, so bit 3 there says it was shifted out.
 ; Returns A = M_END (table done), M_END_ATN (ATN seen in an idle) or
 ; ST_NOGO (the host never asserted CLK); X = entries logged; Y = the port.
 

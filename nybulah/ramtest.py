@@ -331,7 +331,6 @@ class Results:  # pylint: disable=too-few-public-methods
 def add_arguments(ap):
     """Command line options."""
     ap.add_argument("--dev", type=int, default=8)
-    ap.set_defaults(sim_protocol="s4")
     ap.add_argument("--transport", choices=protocols(), default=None)
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--seed", type=functools.partial(int, base=0), default=0)

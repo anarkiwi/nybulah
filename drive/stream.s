@@ -1,5 +1,5 @@
-; Streaming capture for a 1571 at 2 MHz under monitor_s4 (xum1541 firmware
-; v12), loaded at $0300 in place of the seek build of track.s (whose prep
+; Streaming capture for a 1571 at 2 MHz under monitor_s4,
+; loaded at $0300 in place of the seek build of track.s (whose prep
 ; placed the head) and called there through J; its ZPCODE segment, the
 ; parameters and the byte loop, goes to zero page at ZPBASE (the host saves
 ; and restores $60-$FF around a session, and writes ticks and revs after

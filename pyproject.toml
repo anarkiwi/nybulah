@@ -9,7 +9,7 @@ description = "Commodore 1541/1571/1581 disk imaging over xumer"
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.12"
-dependencies = ["xumer@git+https://github.com/anarkiwi/xumer.git@53b727727f38d1d484c57941e8060647c47d688b", "numpy>=1.26", "numba>=0.60", "tqdm>=4.66", "vagrant-moses[images]>=0.52.2", "vice-driver[numpy]>=0.7.0"]
+dependencies = ["xumer>=0.1.0", "numpy>=1.26", "numba>=0.60", "tqdm>=4.66", "vagrant-moses[images]>=0.52.2", "vice-driver[numpy]>=0.7.0"]
 
 [project.optional-dependencies]
 viz = ["matplotlib>=3.8", "pillow>=10.1"]
@@ -46,9 +46,6 @@ markers = [
 
 [tool.pysayme]
 roots = ["nybulah", "tests", "tools"]
-
-[tool.pysayme.allow]
-"nybulah/simx.py:Timing.sample -> nybulah/simx.py:Timing.send_margin" = "both read the one send window (Timing._send_window): the sample offset is its midpoint, the margin its half-width"
 
 [tool.coverage.run]
 core = "sysmon"

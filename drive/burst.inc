@@ -66,14 +66,12 @@ jret:   sta regs
         stx regs + 1
         sty regs + 2
         jmp respond
-.if PROTO = 5
-.ifndef M1581
+.ifdef M1571
 jatn:   sta regs
         jsr atnrel
         lda regs
         jmp jret
         .assert jatn - jret = J_ATN, error, "J_ATN"
-.endif
 .endif
 jump:   jmp (ptr)
 

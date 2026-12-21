@@ -111,7 +111,7 @@ def test_cells_per_density(monkeypatch, tmp_path, model):
         drive = make("1541", unit=10, halftrack=40)
         cbm, mon, dev = SimCBM(drive), SimMonitor(drive), "10"
     patch(monkeypatch, model, mon)
-    transport = [] if model == "1571" else ["--transport", "s1"]
+    transport = [] if model == "1571" else ["--transport", "s3"]
     argv = ["pattern", "cells", "--dev", dev, "--halftrack", "72", *BASE, *transport]
     out = cli.main(argv + ["--densities", "0", "3", "--save", str(tmp_path)], cbm)
     assert [r["density"] for r in out["densities"]] == [0, 3]
@@ -255,7 +255,7 @@ def test_search_steps_bound_a_lost_1541(monkeypatch):
     patch(monkeypatch, "1541", SimMonitor(drive))
     argv = ["pattern", "cells", "--dev", "10", "--halftrack", "72", *BASE]
     with pytest.raises(TrackError, match="within 3 outward"):
-        cli.main(argv + ["--transport", "s1", "--search-steps", "3"], SimCBM(drive))
+        cli.main(argv + ["--transport", "s3", "--search-steps", "3"], SimCBM(drive))
     assert drive.halftrack == 71
     assert drive.bumps == drive.inner_stops == 0
 

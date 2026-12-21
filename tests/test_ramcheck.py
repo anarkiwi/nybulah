@@ -50,7 +50,7 @@ def test_1541_ram_captures_against_a_reference(monkeypatch):
     drive.poke(0x22, 18)
     patch(monkeypatch, "1541", SimMonitor(drive))
     ref = HW / "read-s0-t18-0.npz"
-    argv = ["ramcheck", "--dev", "10", "--transport", "s1", "--halftracks", "36"]
+    argv = ["ramcheck", "--dev", "10", "--transport", "s3", "--halftracks", "36"]
     out = cli.main(argv + ["--repeats", "2", "--reference", str(ref)], SimCBM(drive))
     assert not out["streaming"] and out["located"] == 36
     for cap in out["tracks"][36]:

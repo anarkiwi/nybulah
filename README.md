@@ -26,7 +26,7 @@ P64, SCP, KryoFlux, D64, D71, D81, IMD ([formats.md](docs/formats.md)).
 
 ## Install
 
-Requires Docker and a ZoomFloppy running the full xumer firmware.
+The Docker image installs xumer from PyPI. Use a ZoomFloppy running the full xumer firmware.
 See [firmware and USB permissions](docs/hardware.md#flashing-the-zoomfloppy-firmware).
 The CLI selects XB on the 1541 and SRQ on the 1571 and 1581.
 

@@ -10,7 +10,6 @@ from nybulah import simx
 from nybulah.monitor import Monitor
 from nybulah.sim import VIA1, HostGone
 
-BURST_MODES = (False, True)
 ZP = bytes(range(0x11, 0x18))
 SPARE = 0x0300
 
@@ -33,10 +32,7 @@ def rand(n, seed=0):
 def session(model="1541", cyc=1.0, peers=0, seed=0, rise=1.0, **kw):
     """Started s3 Monitor on a timed drive at device 9."""
     retries, dev = kw.pop("retries", 3), kw.pop("dev", 9)
-    burst = kw.pop("burst", False)
-    cbm = simx.make(
-        model, cyc, rise=rise, peers=peers, dev=dev, seed=seed, burst=burst, **kw
-    )
+    cbm = simx.make(model, cyc, rise=rise, peers=peers, dev=dev, seed=seed, **kw)
     cbm.drive.write(0x30, ZP)
     mon = Monitor(cbm, dev, "s3")
     mon.link.retries = retries

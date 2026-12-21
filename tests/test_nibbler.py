@@ -229,20 +229,14 @@ def test_timer_helpers():
     assert unwrap(0x1000, 0x0F00, 0x10100) == 0x10100
 
 
-@pytest.mark.parametrize("proto", ["s1", "s3"])
-def test_capture_through_monitor_transport(g64, image, proto):
+def test_capture_through_monitor_transport(g64, image):
     from nybulah.monitor import Monitor
-    from nybulah.sim import make
-    from nybulah.simhost import SimCBM
     from nybulah.simx import make as make_x
 
-    if proto == "s1":
-        cbm = SimCBM(make(disk=g64_media(g64), unit=10), dev=10)
-    else:
-        cbm = make_x("1541", dev=10, timeout_us=5e6, disk=g64_media(g64))
+    cbm = make_x("1541", dev=10, timeout_us=5e6, disk=g64_media(g64))
     zp = cbm.drive.read(0x60, ZP_SIZE)
     with (
-        Monitor(cbm, 10, proto) as mon,
+        Monitor(cbm, 10, "s3") as mon,
         Nibbler(
             mon, "1541", stepms=1, settle_ms=1, spinup_s=0, sleep=lambda s: None
         ) as nib,

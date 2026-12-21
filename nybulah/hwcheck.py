@@ -10,10 +10,10 @@ import pathlib
 import sys
 import time
 
-from xumer.adapter import Adapter
 
 from . import bench, disk, disk1581, r1581, ramprobe, tool
 from .bus import recover
+from .link import protocol_for
 from .monitor import open_session as Monitor, supported
 from .nibbler import Nibbler
 
@@ -75,48 +75,41 @@ def disk_1581(cbm, dev, proto):
         return disk1581.dry(drive, headers=True)
 
 
-FAST = ("s3", "s4")  # protocols that can run a 1571 at 2 MHz
-
-
-def bench_skip(cbm, proto, model, base, size):
+def bench_skip(cbm, proto, base, size):
     """Why proto cannot be benched here, else None."""
     if base is None:
         return f"no unaliased RAM run of {size} bytes"
-    if proto == "s4" and model not in ("1571", "1581"):
-        return "s4 needs a 1571 or 1581"
     if not supported(cbm, proto):
         return f"{proto} not supported here"
     return None
 
 
 def check_dev(  # pylint: disable=too-many-arguments
-    session, dev, protos, size, reps, disk_check=False, allow_bump=False, fast=False
+    session, dev, size, reps, disk_check=False, allow_bump=False, fast=False
 ):
-    """All steps for one drive; fast adds 2 MHz benches of s3/s4 on a 1571."""
+    """All steps for one drive; fast adds 2 MHz benches of s4 on a 1571."""
     cbm = session.cbm
     session.step("identify", dev, lambda: ramprobe.identify_model(cbm, dev))
     probe = session.step("ramprobe", dev, lambda: ramprobe.probe(cbm, dev))
     model = probe and probe["model"]
-    if isinstance(cbm, Adapter):
-        protos = ["s3" if model == "1541" else "s4"]
+    if not model:
+        return
+    proto = protocol_for(model)
     if model == "1581":
         size = min(size, ramprobe.CACHE_1581[1] - ramprobe.CACHE_1581[0])
-    base = probe and ramprobe.expansion_base(probe, size)
-    for proto in protos:
-        reason = bench_skip(cbm, proto, model, base, size)
-        if reason:
-            session.skip(f"bench_{proto}", dev, reason)
-            continue
-        clocks = (
-            (False, True) if fast and model == "1571" and proto in FAST else (False,)
-        )
+    base = ramprobe.expansion_base(probe, size)
+    reason = bench_skip(cbm, proto, base, size)
+    if reason:
+        session.skip(f"bench_{proto}", dev, reason)
+    else:
+        clocks = (False, True) if fast and model == "1571" else (False,)
         for clock in clocks:
             name, pattern = proto + ("_2mhz" if clock else ""), os.urandom(size)
             session.step(
                 f"bench_{name}",
                 dev,
-                lambda p=proto, d=pattern, c=clock: bench.run(
-                    cbm, dev, base, size, reps, p, d, fast=c
+                lambda d=pattern, c=clock: bench.run(
+                    cbm, dev, base, size, reps, proto, d, fast=c
                 ),
             )
             session.step(
@@ -127,14 +120,14 @@ def check_dev(  # pylint: disable=too-many-arguments
     if model == "1581":
         session.step("dos_cache", dev, lambda: r1581.invalidate(cbm, dev))
         if disk_check:
-            session.step("disk", dev, lambda: disk_1581(cbm, dev, protos[0]))
+            session.step("disk", dev, lambda: disk_1581(cbm, dev, proto))
         return
     if not disk_check:
         return
     if base is None:
         session.skip("disk", dev, "no expansion RAM")
-    elif not supported(cbm, protos[0]):
-        session.skip("disk", dev, f"{protos[0]} not supported here")
+    elif not supported(cbm, proto):
+        session.skip("disk", dev, f"{proto} not supported here")
     else:
         model = probe["model"]
         session.step(
@@ -143,7 +136,7 @@ def check_dev(  # pylint: disable=too-many-arguments
             lambda: disk_step(
                 cbm,
                 dev,
-                protos[0],
+                proto,
                 model,
                 allow_bump,
                 session.archive and session.archive / f"dev{dev}",
@@ -180,10 +173,8 @@ def summarize(records):
 def add_arguments(ap):
     """Command line options."""
     ap.add_argument("--devs", type=int, nargs="+", default=[8, 10])
-    ap.add_argument("--s2", action="store_true", help="bench S2 instead of S1")
-    ap.add_argument("--proto", action="append", default=[], help="extra protocol")
     ap.add_argument(
-        "--fast", action="store_true", help="also bench s3/s4 on a 1571 at 2 MHz"
+        "--fast", action="store_true", help="also bench s4 on a 1571 at 2 MHz"
     )
     ap.add_argument("--size", type=int, default=8192)
     ap.add_argument("--reps", type=int, default=2)
@@ -205,7 +196,6 @@ def add_arguments(ap):
 
 def execute(args, cbm):
     """Run the session; return the summary."""
-    protos = ["s2" if args.s2 else "s1"] + args.proto
     args.out.mkdir(parents=True, exist_ok=True)
     path = args.out / f"hwcheck-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
     with path.open("w") as log:
@@ -214,7 +204,6 @@ def execute(args, cbm):
             check_dev(
                 session,
                 dev,
-                protos,
                 args.size,
                 args.reps,
                 args.disk,

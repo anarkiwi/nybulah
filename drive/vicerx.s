@@ -1,5 +1,5 @@
 ; C128 receiver for 1581 fast serial streams (drive/mfmstream.s) under VICE,
-; standing in for the xum1541 v12 adapter (nybulah.vice). Loaded at $1300
+; standing in for the Xumer adapter (nybulah.vice). Loaded at $1300
 ; and entered with interrupts free to be masked.
 ;
 ; Host go: bus CLK asserted (CIA2 PA4) until the first byte arrives. Every

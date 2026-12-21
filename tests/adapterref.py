@@ -100,7 +100,6 @@ def go_sync(sim, n, go, line):
             a.done()
             sim._advance(sim.now)
             raise XTimeout("no SYNC from drive")
-    sim._go = False
     sim.ordinal += n
     sim.count["bursts"] += 1
     return a, c
@@ -271,10 +270,9 @@ def srq2_stream(sim, size, packet_us=USB_PACKET_US, frame=None):
 
 def install(sim):
     """Route sim's burst transfers through this reference."""
-    sim.xb_read = lambda size, f=None: xb_read(sim, size, f)
-    sim.xb_write = lambda data, f=None: xb_write(sim, data, f)
-    sim.xb2_read = lambda size: xb_read(sim, size, 8)
-    sim.xb2_write = lambda data: xb_write(sim, data, 8)
+    if hasattr(sim, "xb_read"):
+        sim.xb_read = lambda size, f=None: xb_read(sim, size, f)
+        sim.xb_write = lambda data, f=None: xb_write(sim, data, f)
     if hasattr(sim, "srq_read"):
         sim.srq_read = sim.s4_read = lambda size, f=None: srq_read(sim, size, f)
         sim.srq_write = sim.s4_write = lambda data, f=None: srq_write(sim, data, f)
