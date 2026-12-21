@@ -9,7 +9,7 @@ description = "Commodore 1541/1571/1581 disk imaging over xumer"
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.12"
-dependencies = ["xumer@git+https://github.com/anarkiwi/xumer.git@0ba2bd215de3683251cee0ea7dc0f9cf9d8293bd", "numpy>=1.26", "numba>=0.60", "tqdm>=4.66", "vagrant-moses[images]>=0.52.1", "vice-driver[numpy]>=0.7.0"]
+dependencies = ["xumer@git+https://github.com/anarkiwi/xumer.git@33c58dfe2577592380106eec977607639ef1228a", "numpy>=1.26", "numba>=0.60", "tqdm>=4.66", "vagrant-moses[images]>=0.52.2", "vice-driver[numpy]>=0.7.0"]
 
 [project.optional-dependencies]
 viz = ["matplotlib>=3.8", "pillow>=10.1"]

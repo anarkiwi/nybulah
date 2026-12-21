@@ -357,8 +357,11 @@ Sources: drive side `drive/proto_srq.inc` (`monitor_s4.bin`, command loop
 Open/close and the 5-byte command bursts are those of burst X
 ([Burst X](#burst-x-firmware-v10)); the block check is `fastx.xsum` over
 command and data in both directions. On entry the drive saves CRA, the timer A
-latch and VIA1 port A, stops timer A, sets latch 1 and runs it in input mode;
-every exit (`Q`, watchdog, host gone) restores them, PA1 and PA5 included, and
+latch and VIA1 port A. Both SRQ monitors select serial output while timer
+A is stopped and return to input before the first command. The direction
+change clears any partial byte clocked in during another unit's transfer
+([VICE CIA model](https://github.com/VICE-Team/svn-mirror/blob/r46192/vice/src/core/ciacore.c)).
+Timer A runs at latch 1. Every exit (`Q`, watchdog, host gone) restores them, PA1 and PA5 included, and
 reads ICR so DOS sees no stale serial byte.
 
 ### Drive -> host

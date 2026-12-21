@@ -509,7 +509,7 @@ class SimX(SimCBM):  # pylint: disable=too-many-instance-attributes
         if self.vanish_at in span:
             self.vanish_at = None
             raise HostGone("adapter vanished")
-        start = max(self.now, self.drive.now_us)
+        start = max(self.now, self.drive.now_us, self.bus.wires.now_us)
         start += sum(self.pause.pop(i, 0.0) for i in span)
         clk = prog.Clock(start, prog.clock_hz(self.ppm))
         kw = {"sync": prog.clocks(self.timing.sync), "clock_hz": clk.hz}
