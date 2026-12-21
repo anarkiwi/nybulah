@@ -205,17 +205,18 @@ exit:   ldx savesp
 .ifdef M1581
         lda #CRA_START                  ; serial input before the drivers turn in
         sta CIA_CRA
-.endif
+        jsr ciarest
+        lda #ATNA
+.else
         lda #$00
+.endif
         sta IEC
         ldx #zpsize - 1
 :       lda zpsave,x
         sta ptr,x
         dex
         bpl :-
-.ifdef M1581
-        jsr ciarest
-.else
+.ifndef M1581
         lda viasave+2
         sta T1LL
         lda viasave+3

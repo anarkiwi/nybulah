@@ -1008,6 +1008,13 @@ restores every byte it changed, including base RAM reached through mirrors.
 
 ## Drive watchdog
 
+Run `nybulah watchdog --dev 8` for one drive at a time. The probe compares
+the ROM vectors over DOS and the monitor, waits for idle expiry, checks DOS
+status, then starts a fresh monitor and quits normally. It sends no bus
+reset. Only a normal quit uses the fast close handshake. On the 1581,
+the monitor restores the CIA timers and clears pending flags before
+rearming PB4 for the next ATN and releasing CLK.
+
 The monitor runs VIA1 timer 1 free-running with its IRQ masked and polls the
 flag only while a handshake spins. About one second without a completed byte
 inside a command, or ten seconds waiting for the next command, makes the

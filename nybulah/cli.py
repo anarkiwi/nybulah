@@ -3,7 +3,7 @@
 import argparse
 
 from . import bench, bus, dcexport, diskcmd, homeprobe, hwcheck, pattern, ramcheck
-from . import ramprobe
+from . import ramprobe, watchdog
 from . import ramtest, streamprobe, syncprobe
 from .imagecmd import Assemble, Convert, Flux, Info, Map, Patch
 from .survey import Survey
@@ -12,6 +12,7 @@ from .tool import run
 COMMANDS = {
     "bus": bus,
     "hwcheck": hwcheck,
+    "watchdog": watchdog,
     "bench": bench,
     "ramprobe": ramprobe,
     "ramcheck": ramcheck,
