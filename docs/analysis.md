@@ -63,7 +63,12 @@ assembly. See [formats.md](formats.md).
 `nybulah.analysis.synth.simulate_capture` generates multi-revolution bit
 streams with a chosen start, bit noise and weak regions. `byte_capture` turns
 a stream into the `ByteCapture` that byte ready would latch, with sync lengths
-measured to within ±3 bits. Both are for tests and tools.
+measured to within ±3 bits. Both are re-exported from
+`vagrant_moses.images.synth`. The local `simulate_flux` wrapper keeps the
+positional phase and seed arguments. Codec round trips and malformed images
+are tested in vagrant-moses. Nybulah checks conversions through its CLI and
+compares the survey of `vagrant_moses.images.samples` and hardware captures
+against its own golden rows.
 
 `tests/data/hw` holds captures of a freshly formatted disk read on a 1571.
 `tests/test_corpus.py` checks periods against `header_period` on NIB and NBZ

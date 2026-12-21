@@ -5,12 +5,7 @@ import pytest
 from vagrant_moses.images import D81, d81, imd, mfm, mfmcap
 from vagrant_moses.images.diskmap import Cls, Kind, Stability
 from vagrant_moses.images.mfm import SectorSpec
-from vagrant_moses.images.mfmcap import (
-    MfmCapture,
-    MfmDisk,
-    load_captures,
-    save_captures,
-)
+from vagrant_moses.images.mfmcap import MfmDisk
 
 from nybulah import cli, viz
 from nybulah.analysis.mfmmap import MFM_KINDS, map_key, mfm_disk_map, track_regions
@@ -102,67 +97,6 @@ def test_flags_and_viz(tmp_path):
     viz.save(dmap, tmp_path / "m.svg")
     assert "hdr_checksum" in (tmp_path / "m.svg").read_text()
     assert len(mfm_disk_map({}).keys) == 0
-
-
-def test_capture_save_load(tmp_path):
-    revs = _revs()
-    cap = MfmCapture(
-        "track",
-        CYL,
-        HEAD,
-        side_select=SIDE,
-        data=np.concatenate(revs),
-        rev_offsets=np.arange(4) * 6250,
-        rev_start_us=[0, 200000, 400000],
-        rev_end_us=[200000, 400000, 600000],
-        rev_status=[0, 0, 0],
-        meta={"rpm": 300.0},
-    )
-    ids = MfmCapture(
-        "ids",
-        CYL,
-        HEAD,
-        ids=[[CYL, SIDE, r, 2, 0, 0] for r in range(1, 11)],
-        id_status=np.zeros(10),
-        id_us=np.arange(10) * 19488.0 + 1600,
-        index_us=[0.0, 200000.0],
-    )
-    save_captures(tmp_path / "a.npz", [cap])
-    save_captures(tmp_path / "b.npz", [ids])
-    np.savez(tmp_path / "other.npz", x=np.zeros(3))
-    back = load_captures(tmp_path)
-    assert len(back) == 2 and back[0].meta == {"rpm": 300.0}
-    assert np.array_equal(back[0].data, cap.data) and back[0].side_select == SIDE
-    assert back[1].ids.shape == (10, 6) and back[1].kind == "ids"
-    assert load_captures(tmp_path / "other.npz") is None
-    assert load_captures(tmp_path / "a.txt") is None
-    disk = mfmcap.load_disk(tmp_path / "a.npz")
-    assert len(disk.tracks[(CYL, HEAD)]) == 3 and not disk.ids
-    disk = MfmDisk.from_captures(back)
-    assert list(disk.ids[(CYL, HEAD)][0].sectors["id_pos"][:2]) == [50, 659]
-    assert len(disk.decodes()[(CYL, HEAD)]) == 4
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [
-        {"kind": "flux"},
-        {"side_select": SIDE ^ 1},
-        {"bogus": [1]},
-    ],
-)
-def test_capture_validation(bad):
-    args = {"kind": "track", "cylinder": 0, "head": 0} | bad
-    with pytest.raises((ValueError, TypeError)):
-        MfmCapture(**args)
-    with pytest.raises(AttributeError):
-        _ = MfmCapture("track", 0, 0).nothing
-
-
-def test_future_version_rejected(tmp_path):
-    np.savez(tmp_path / "v.npz", nybulah_mfm=np.array([mfmcap.VERSION + 1, 0]))
-    with pytest.raises(ValueError):
-        load_captures(tmp_path / "v.npz")
 
 
 @pytest.fixture(name="d81_path")

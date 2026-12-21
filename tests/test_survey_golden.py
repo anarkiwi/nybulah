@@ -8,9 +8,10 @@ import pathlib
 
 import numpy as np
 import pytest
-from test_survey import _nib_disk, weak_nb2
 from vagrant_moses.images import write_g64, write_nib
 from vagrant_moses.images.image import loads, to_g64
+
+from vagrant_moses.images.samples import survey_nib, weak_nb2
 
 from nybulah import survey
 
@@ -20,14 +21,14 @@ FLOATS = ("sim_half", "sim_half_z", "sim_next", "sim_next_z", "mp_disagree")
 
 
 def _images():
-    nib = loads(write_nib(_nib_disk()))
+    nib = loads(write_nib(survey_nib()))
     g64 = loads(write_g64(to_g64(nib)))
     hw = survey.DiskImage("capture", survey.load_captures(DATA / "hw"))
     return {
         "nib": (nib, g64),
         "g64": (g64, None),
         "hw": (hw, None),
-        "nb2": (weak_nb2(), None),
+        "nb2": (loads(write_nib(weak_nb2())), None),
     }
 
 
