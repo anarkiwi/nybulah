@@ -670,8 +670,11 @@ the s4 monitor's `jatn`: `atnrel` sets ATNA while ATN is held, clears it once
 ATN is released and answers once DATA is released too (the woken drives hold
 DATA until their next ATN check), bounded by the command watchdog. Every
 other `J` returns as before, its cycles unchanged. A 1581's gate is off with ATNA clear: mfmstream's `finish`
-waits for ATN and DATA released after its drivers turn in, before returning
-(its monitor has no room left below `$0782`). `test_atn_stop_leaves_dos_peers_idle`
+switches the drivers to input and waits for ATN and DATA to be released.
+The nested countdown allows the full xumer ATN hold even if the first
+inner countdown is short. A stuck peer cannot prevent restoration of the
+WD track register or return to the monitor. A line held low can still
+prevent delivery of the reply. `test_atn_stop_leaves_dos_peers_idle`
 and `test_throttled_host_overruns_and_the_drive_stops` run the stop with a
 1541, 1571 or 1581 booted from its DOS ROM beside the streaming drive
 (`sim.dos_peer`).
@@ -737,14 +740,14 @@ R+26 and R+36, reading the start stamp lo at R+13 and hi at R+32, and the
 release loop polls every 6 (11 per 4) from R+50; the end stamp lo is read 7
 after the poll that saw SYNC high, hi 4 after lo. A short kind reads its
 stamp lo 14 (kind 1) or 13 cycles after R and hi 12, 19, 28 or 19 after lo
-(`tss.STAMP_LO`, `STAMP_HI`). A record store reads no SYNC for up to about
-210 cycles (`TAIL_BLIND`, the index record's store) and the index level
-change path for 33, so a pulse of two cells (12.6 cycles at zone 3, 310 rpm)
-is seen unless it starts within three bytes of the previous record or at an
-index level change, and a one-cell pulse when a read falls inside it (in
-simulation about half at the fastest cell, four fifths at zone 2; on drive 8
-the pattern's written 10-ones sync at halftrack 30 is seen in half the
-revolutions as a pulse of at most three cells, so it is about one cell).
+(`tss.STAMP_LO`, `STAMP_HI`). The conservative bound for a record store is 246 cycles
+(`TAIL_BLIND`). From the last VIA2 PB read, the rising index path takes up to
+61 cycles through the call to `put`, 168 in `put` including a 63-cycle page
+turn, and 17 from its return through the next VIA2 PB read. This counts
+byte service at every overflow check. The index level change path without
+a record takes 33 cycles. A SYNC pulse is detected when a VIA2 PB read
+falls inside it. Even a two-cell pulse can fit entirely between polls
+while the drive stores a record.
 Byte ready is sampled at most 26 cycles apart in the idle loop and 45 from a
 record's count store on, and nothing between two samples touches V (no
 `adc`, `sbc`, `bit` or `plp`), so the counts are exact at a byte period of

@@ -33,7 +33,8 @@ RELEASE_GAP = 11  # release loop reads at most this far apart
 END_LO, END_HI = 7, 4  # release read -> end lo read -> hi read
 INDEX_POLL_BYTES = 8  # the index is polled every this many bytes
 SEEN_BYTES = 1  # bytes a seen sequence counts after a poll it cut short
-TAIL_BLIND = 210  # cycles after a record's release read before SYNC is read again
+# Longest VIA2PB gap through edge, put with a page turn, and return to pl.
+TAIL_BLIND = 61 + 168 + 17
 FALL = 8  # bytes a placement may fall between syncs (the counts are exact)
 
 
@@ -163,9 +164,7 @@ class Records:
         return float(np.median(d + 0x10000 * np.maximum(turns, 0)))
 
     def cell(self, nominal):
-        """Cycles per cell at the speed the pass measured: ``nominal`` (cycles per
-        cell for a disk written at 300 rpm, read at 300 rpm) scaled by the index
-        period, or ``nominal`` itself without one."""
+        """Scale nominal cycles per cell by the index period when available."""
         rev = self.revolution_cycles()
         return nominal if rev is None else nominal * rev / NOMINAL_REV
 

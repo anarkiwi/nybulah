@@ -11,7 +11,7 @@ from vagrant_moses.iec import LINES
 from vagrant_moses.images.sector import SectorError, decode_track
 from xumer.constants import Lines
 from xumer.errors import TransferError, XumerTimeout
-from xumer.monitor import MonitorError, OP_R, OP_W
+from xumer.monitor import COMMAND, MonitorError, OP_R, OP_W, RETRIES
 
 from nybulah import adapterprog as prog
 from nybulah import r1581, simx, simsrq
@@ -121,10 +121,27 @@ def test_srq_on_a_1571_matches_the_reference(fast, seed):
 def test_margins_broken_fail_alike(seed):
     """Past the write hold slack the checks fail; both adapters fail the same way."""
     pair, mon_of = both(lambda: session("1571", True, seed=seed))
+
+    def skew_payload(cbm):
+        write = cbm.srq_write
+
+        def send(data, clocks):
+            # Preserve command framing so only the payload check can fail.
+            timing = simsrq.SrqTiming(clocks)
+            hold = timing.write_slack()[1]
+            beyond = hold + (2 * timing.rise + timing.f) * CLOCK_US
+            cbm.data_skew = 0 if len(data) == COMMAND.size else -beyond
+            write(data, clocks)
+
+        cbm.srq_write = send
+
     for cbm in pair:
-        cbm.data_skew = -0.4
-    ((wrote, _), *_), _ = round_trip(pair, mon_of, 0x6000, seed, 100)
-    assert wrote == "MonitorError"
+        skew_payload(cbm)
+    ((wrote, _), memory, read, rejects), data = round_trip(
+        pair, mon_of, 0x6000, seed, 100
+    )
+    assert wrote == "MonitorError" and rejects == RETRIES + 1
+    assert read == memory != data
 
 
 @pytest.mark.parametrize("skew", [-6.0, -3.5, 2.5, 4.5])

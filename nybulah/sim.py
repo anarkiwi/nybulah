@@ -178,8 +178,12 @@ class Bus:
         self.drives, self.peers = [], []
         self.wires = None
         self._host, self.at = 0, 0.0
-        for d in drives:
-            self.attach(d)
+        if isinstance(drives, Drives):
+            self.wires = drives
+            self.drives = list(drives)
+        else:
+            for d in drives:
+                self.attach(d)
 
     def attach(self, drive):
         """Put a native drive on the bus, before it runs with the others."""

@@ -23,6 +23,7 @@ from nybulah.analysis.mfm import (
     unrle,
     wd_write_track,
 )
+from nybulah.iec import IEC_DATA
 from nybulah.link import BASE, WATCHDOG_IDLE_S
 from nybulah.monitor import Monitor, drivecode
 from nybulah.r1581 import ST_BUSY, ST_T0
@@ -537,6 +538,31 @@ def test_s4_session_leaves_idle_drives_clean(media):
     drive.close()
     drive.mon.stop()
     assert not any(p.fast_host for p in peers)
+    no_stops(sim)
+
+
+def test_stream_stop_bounds_stuck_data(media, monkeypatch):
+    """The WD track register must be restored even while a peer holds DATA."""
+    cbm, sim, drive = stream_rig(media, cylinder=8)
+    drive.motor(True)
+    drive.home(8)
+    sim.poke(WD_TR, 17)
+    stream = cbm.srq2_stream
+
+    def overrun(size):
+        raw = stream(size, packet_us=4 * 1024)
+        cbm.drive_host(IEC_DATA, cbm.now)
+        remaining = simsrq.STREAM_ATN_US - simsrq.STREAM_ATN_MIN_US
+        cbm.host_wait(remaining / 1e6)
+        assert sim.peek(WD_TR) == 8
+        cbm.host_wait((r1581.TB_WRAP_US - remaining) / 1e6)
+        assert sim.peek(WD_TR) == 17
+        cbm.drive_host(0, cbm.now)
+        return raw
+
+    monkeypatch.setattr(cbm, "srq2_stream", overrun)
+    got = drive.stream([ms.entry(ms.OP_READ_TRACK, 8)])
+    assert got.adapter == "overrun" and got.diagnosis()["drive"] == "atn"
     no_stops(sim)
 
 
