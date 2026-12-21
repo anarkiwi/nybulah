@@ -4,15 +4,16 @@ import contextlib
 import re
 import struct
 import time
-import warnings
 
 from xumer.adapter import Adapter
 from xumer.constants import Caps
+from xumer.errors import XumerError
 from xumer import stream as framing
 
 from .bus import DriveUnresponsive, answers, recover
 from .drivecode import drivecode, program_names
 from .fastx import PA_2MHZ, SrqLink, XBLink, XLink
+from .iec import IEC_ATN, IEC_CLOCK, IEC_DATA
 from .link import (
     BASE,
     CLOCK_HZ,
@@ -24,7 +25,6 @@ from .link import (
     S1Link,
     S2Link,
 )
-from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA, OpenCBMError
 from .ramprobe import identify_model
 
 VIA1_ORA = 0x180F
@@ -44,7 +44,6 @@ __all__ = [
     "drivecode",
     "protocols",
     "recover",
-    "resolve",
     "supported",
 ]
 
@@ -53,7 +52,7 @@ class BusNotIdle(BusError):
     """Another device holds a line the monitor needs."""
 
 
-RECOVERABLE = (BusError, OpenCBMError)
+RECOVERABLE = (BusError, XumerError)
 
 
 def protocols():
@@ -86,7 +85,7 @@ def model_of(cbm, dev):
     """The drive model, or None when the adapter cannot identify it."""
     try:
         return identify_model(cbm, dev)
-    except (AttributeError, ValueError, OpenCBMError):
+    except (AttributeError, ValueError, XumerError):
         return None
 
 
@@ -104,24 +103,14 @@ def link_class(cbm, protocol, model=None):
         if probe("xb") if probe else hasattr(cbm, "xb_read"):
             return XBLink
     if protocol == "s3" and suffix:
-        raise ValueError("s3 on a 1581 needs burst X (xum1541 firmware v10)")
+        raise ValueError("s3 on a 1581 needs burst X")
     return LINKS[protocol]
-
-
-def resolve(cbm, protocol):
-    """protocol, or s3 when s4 is asked of an adapter without it (pre-v11 firmware)."""
-    if isinstance(cbm, Adapter):
-        return protocol
-    if protocol == "s4" and not supported(cbm, "s4") and supported(cbm, "s3"):
-        warnings.warn("adapter lacks SRQ fast serial (firmware v11); using s3")
-        return "s3"
-    return protocol
 
 
 class Monitor:  # pylint: disable=too-many-instance-attributes
     """Upload, start and talk to the monitor on one drive.
 
-    S1 and S3 (X, xum1541 firmware v9+) use only CLK/DATA and tolerate other
+    S1 and S3 (X) use only CLK/DATA and tolerate other
     DOS-idle drives on the bus; S2 strobes ATN, so every other drive must be
     off the bus or parked. A per-protocol link does handshakes and blocks. The drive
     returns to DOS after WATCHDOG_S stalled mid-command or WATCHDOG_IDLE_S
@@ -143,9 +132,8 @@ class Monitor:  # pylint: disable=too-many-instance-attributes
         idle_s=0.9 * WATCHDOG_IDLE_S,
         clock=time.monotonic,
     ):
-        protocol = resolve(cbm, protocol)
         if not supported(cbm, protocol):
-            raise ValueError(f"protocol must be one of {protocols()}")
+            raise ValueError(f"protocol {protocol} is not available here")
         self.cbm, self.dev, self.protocol = cbm, dev, protocol
         self.model = model_of(cbm, dev)
         cls = link_class(cbm, protocol, self.model)

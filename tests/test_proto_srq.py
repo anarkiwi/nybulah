@@ -1,16 +1,15 @@
 """SRQ fast serial (s4, firmware v11) on a timed 1571 with the firmware's adapter model."""
 
 import struct
-import warnings
 
 import numpy as np
 import pytest
-from xsim import vanish_mid_block, ZP, rand
+from xsim import check_round_trip, vanish_mid_block, ZP, rand
 
 from nybulah import bench, simsrq, simx
 from nybulah.fastx import ChecksumError, SrqLink, XBLink, xsum
 from nybulah.monitor import CLOCK_HZ, WATCHDOG_S, Monitor
-from nybulah.opencbm import IEC_CLOCK, IEC_DATA, IEC_SRQ
+from nybulah.iec import IEC_CLOCK, IEC_DATA, IEC_SRQ
 from nybulah.sim import CIA_1581 as CIA
 from nybulah.sim import PA_2MHZ, PA_FSDIR, VIA1, reset
 from nybulah.simsrq import CIA_FLAG_MAX, SRQ_GMAX, SRQ_GMIN, SRQ_LAST, SRQ_RLOOP, SRQ_U
@@ -74,15 +73,7 @@ def f_of(fast):
 def test_round_trip_with_idle_peers(fast, peers, delay):
     cbm, mon = session(fast, peers, delay=delay)
     assert isinstance(mon.link, SrqLink)
-    data = rand(0x1A5, peers + delay)
-    mon.write(BASE + 0xF3, data)
-    assert cbm.drive.read(BASE + 0xF3, len(data)) == data
-    assert mon.read(BASE + 0xF3, len(data)) == data
-    assert mon.read(BASE, 0) == b"" and mon.link.rejects == cbm.retracts == 0
-    mon.write(0x0300, bytes([0xA9, 0x12, 0xA2, 0x34, 0xA0, 0x56, 0x60]))
-    assert mon.jsr(0x0300) == (0x12, 0x34, 0x56)
-    mon.stop()
-    cbm.settle()
+    check_round_trip(cbm, mon, BASE, peers + delay)
     assert_returned(cbm)
 
 
@@ -369,19 +360,18 @@ def test_drive_vanishes(op):
 
 
 def test_refused_on_a_1541():
-    cbm = simx.make("1541", dev=9, firmware=11)
+    cbm = simx.make("1541", dev=9)
     cbm.supports = lambda p: True
     with pytest.raises(ValueError, match="needs a 1571"):
         Monitor(cbm, 9, "s4")
 
 
-def test_older_firmware_falls_back_to_burst_x():
-    cbm = simsrq.make(dev=9, firmware=10)
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        mon = Monitor(cbm, 9, "s4")
-    assert mon.protocol == "s3" and isinstance(mon.link, XBLink)
-    assert "firmware v11" in str(w[0].message)
+def test_missing_srq_requires_explicit_transport():
+    cbm = simsrq.make(dev=9)
+    cbm.supports = lambda protocol: protocol in ("s3", "xb")
+    with pytest.raises(ValueError, match="s4 is not available"):
+        Monitor(cbm, 9, "s4")
+    assert isinstance(Monitor(cbm, 9, "s3").link, XBLink)
 
 
 def test_timing_report(capsys):

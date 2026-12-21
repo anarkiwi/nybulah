@@ -101,7 +101,7 @@ def ram_rig(media, cylinder=37, protocol="s1", **wd):
 def timed_1581(media, **kw):
     """The v12 adapter's SimSRQ on a timed 1581 holding ``media``; ``kw`` for it."""
     kw.setdefault("timeout_us", WATCHDOG_IDLE_S * 1e6)
-    return simsrq.make(model="1581", dev=DEV, firmware=12, disk=media, **kw)
+    return simsrq.make(model="1581", dev=DEV, streaming=True, disk=media, **kw)
 
 
 def stream_rig(media, cylinder=37, dos=None, **kw):

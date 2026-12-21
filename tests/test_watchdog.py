@@ -13,7 +13,7 @@ from nybulah.monitor import (
     protocols,
     recover,
 )
-from nybulah.opencbm import IEC_DATA
+from nybulah.iec import IEC_DATA
 from nybulah.sim import VIA1, Bus, HostGone, SimTimeout, make, reset
 from nybulah.simx import adapter
 from nybulah.simhost import SimCBM

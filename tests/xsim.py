@@ -10,7 +10,7 @@ from nybulah import simx
 from nybulah.monitor import Monitor
 from nybulah.sim import VIA1, HostGone
 
-FIRMWARE = (9, 10)
+BURST_MODES = (False, True)
 ZP = bytes(range(0x11, 0x18))
 SPARE = 0x0300
 
@@ -31,17 +31,32 @@ def rand(n, seed=0):
 
 
 def session(model="1541", cyc=1.0, peers=0, seed=0, rise=1.0, **kw):
-    """Started s3 Monitor on a timed drive at device 9 (firmware fw, default 9)."""
+    """Started s3 Monitor on a timed drive at device 9."""
     retries, dev = kw.pop("retries", 3), kw.pop("dev", 9)
-    fw = kw.pop("fw", 9)
+    burst = kw.pop("burst", False)
     cbm = simx.make(
-        model, cyc, rise=rise, peers=peers, dev=dev, seed=seed, firmware=fw, **kw
+        model, cyc, rise=rise, peers=peers, dev=dev, seed=seed, burst=burst, **kw
     )
     cbm.drive.write(0x30, ZP)
     mon = Monitor(cbm, dev, "s3")
     mon.link.retries = retries
     mon.start()
     return cbm, mon
+
+
+def check_round_trip(cbm, mon, base, seed):
+    """Exercise monitor blocks, empty transfers and a subroutine across transports."""
+    data = rand(0x1A5, seed)
+    mon.write(base + 0xF3, data)
+    assert cbm.drive.read(base + 0xF3, len(data)) == data
+    assert mon.read(base + 0xF3, len(data)) == data
+    assert mon.read(base, 0) == b""
+    mon.write(base, b"")
+    assert mon.link.rejects == cbm.retracts == 0
+    mon.write(SPARE, bytes([0xA9, 0x12, 0xA2, 0x34, 0xA0, 0x56, 0x60]))
+    assert mon.jsr(SPARE) == (0x12, 0x34, 0x56)
+    mon.stop()
+    cbm.settle()
 
 
 def assert_returned(cbm):

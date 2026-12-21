@@ -2,26 +2,23 @@
 
 ## Transports
 
-Drive-resident 6502 code moves data over the stock S1/S2 protocols or, with
-the modified xum1541 firmware, over X and SRQ with a 16-bit block check and
-retry ([protocol.md](protocol.md)):
+Nybulah uses the xumer host library and full adapter firmware. The drive
+model selects the transport. Each uses a 16-bit block check and retry.
 
-| transport | lines | firmware | drives |
-|---|---|---|---|
-| s1, s2 | stock serial (s2 strobes ATN: one drive on the bus) | any | 1541, 1571 |
-| s3 | X: CLK/DATA only; burst X (one handshake per 64 bytes) with v10 | v9, v10 | 1541, 1571 |
-| s4 | 1571 CIA / 1581 8520 shift register on SRQ | v11 (v12 streams) | 1571, 1581 |
+| drive | transport | lines |
+|---|---|---|
+| 1541 | s3 (burst X) | CLK and DATA |
+| 1571, 1581 | s4 (fast serial and streaming) | SRQ and DATA |
 
-Watchdogs on the drive, in the firmware and on the host return everything to
-a usable state after a stall, without power cycling. Other drives can stay
-powered on the bus except under s2. Transfer rates per transport and drive
-are in [hardware.md](hardware.md#expected-results).
+Legacy S1, S2 and per-byte X remain available in transport simulations.
+See the [hardware checklist](hardware.md#xumer-validation-checklist) for
+setup and qualification.
 
 ## Raw capture
 
 On a 1541, and for writes and RAM capture passes on a 1571, the drive
 captures a track into an 8 KB RAM expansion (found automatically) and the
-host fetches it. A 1571 with firmware v12 streams whole revolutions in real
+host fetches it. A 1571 streams whole revolutions in real
 time through s4 with no RAM expansion, so D64/D71 reads need none
 ([disk.md](disk.md#capture-passes)).
 
@@ -86,8 +83,8 @@ track (white), crosstalk on half track 20.5.
 ## 1581
 
 ID lists with timing, sector reads with status, Read Track, and Write
-Track/Write Sector, streamed through the 8520 shift register (s4, firmware
-v12) or through the track cache RAM. An MFM layer decodes marks, CRCs and
+Track/Write Sector, streamed through the 8520 shift register (s4)
+or through the track cache RAM. An MFM layer decodes marks, CRCs and
 layouts and maps CRC errors, deleted data, odd sizes, duplicate or missing
 IDs and unstable bytes
 ([protocol.md](protocol.md#1581-capture-and-streaming-drivemfms-drivemfmstreams),

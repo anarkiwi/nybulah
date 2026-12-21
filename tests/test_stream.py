@@ -21,7 +21,7 @@ from nybulah.link import BASE
 from nybulah.monitor import Monitor, drivecode
 from nybulah.nibbler import CODE_BASE, CODE_SIZE, SENSE_STREAM, STREAM_TICKS, STREAM_ZP
 from nybulah.nibbler import Capture, Nibbler, TrackError, index_sense
-from nybulah.opencbm import IEC_DATA
+from nybulah.iec import IEC_DATA
 from nybulah.sim import CIA_1581 as CIA
 from nybulah.sim import PA_2MHZ, VIA1, dos_peer
 from nybulah.simdisk import g64_media, log_bytes, media, sync_track
@@ -37,7 +37,7 @@ WD = 0x2000
 
 
 def rig(  # pylint: disable=too-many-arguments
-    tracks, halftrack=36, firmware=12, peers=0, timeout_us=None, expansion=None, **kw
+    tracks, halftrack=36, streaming=True, peers=0, timeout_us=None, expansion=None, **kw
 ):
     """(adapter, tracing drive, opened Nibbler) on a timed 1571 at device 9."""
     io = {} if timeout_us is None else {"timeout_us": timeout_us}
@@ -47,7 +47,7 @@ def rig(  # pylint: disable=too-many-arguments
         rise=1.0,
         peers=peers,
         dev=9,
-        firmware=firmware,
+        streaming=streaming,
         disk=tracks,
         halftrack=halftrack,
         **io,
@@ -207,7 +207,7 @@ def test_atn_stop_leaves_dos_peers_idle(g64, dos_roms, peer):
     1571 answers once ATN is released, DATA released meanwhile, so no 1541 or 1571
     is left holding DATA through its own ATN acknowledge and the session goes on."""
     cbm = simsrq.make(
-        1.0, rise=1.0, dev=9, firmware=12, disk=g64_media(g64), halftrack=36
+        1.0, rise=1.0, dev=9, streaming=True, disk=g64_media(g64), halftrack=36
     )
     dos_peer(cbm.bus, peer, 10, dos_roms[peer])
     cbm.now = cbm.drive.now_us
@@ -289,7 +289,7 @@ def test_session_returns_a_2mhz_dos_to_2mhz(g64):
     """A nibbler opened under a DOS at 2 MHz works at 1 MHz between streams and the
     monitor hands the drive back at 2 MHz."""
     cbm = simsrq.make(
-        1.0, rise=1.0, dev=9, firmware=12, disk=g64_media(g64), halftrack=36
+        1.0, rise=1.0, dev=9, streaming=True, disk=g64_media(g64), halftrack=36
     )
     cbm.drive.poke(VIA1 + 1, cbm.drive.peek(VIA1 + 1) | PA_2MHZ)
     mon = Monitor(cbm, 9, "s4", clock=lambda: cbm.now * 1e-6)
@@ -356,8 +356,8 @@ def test_refused_at_1_mhz(g64):
     assert nib.mon.jsr(CODE_BASE)[0] == ST_SLOW
 
 
-def test_refused_without_firmware_12_or_a_1571(g64):
-    _, _, nib = rig(g64_media(g64), firmware=11)
+def test_refused_without_streaming_or_a_1571(g64):
+    _, _, nib = rig(g64_media(g64), streaming=False)
     assert not nib.streaming
     with pytest.raises(TrackError):
         nib.stream(36)
@@ -368,7 +368,7 @@ def test_refused_without_firmware_12_or_a_1571(g64):
 
 
 def test_1mhz_adapter_refuses():
-    cbm = simsrq.make(1.0, dev=9, firmware=11)
+    cbm = simsrq.make(1.0, dev=9, streaming=False)
     with pytest.raises(XError):
         cbm.srq2_stream(64)
 

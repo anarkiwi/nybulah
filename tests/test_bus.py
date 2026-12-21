@@ -4,12 +4,13 @@ import signal
 
 import numpy as np
 import pytest
+from xumer.constants import Lines
+from xumer.errors import XumerError
 from xumer.fake import FakeBoard
 from xumer.fakedrive import FakeDrive, rom_entries
 
 from nybulah import bus, cli, ramprobe
 from nybulah.emurig import open_adapter
-from nybulah.opencbm import IEC_CLOCK, IEC_DATA, OpenCBMError
 from nybulah.simhost import DOSBus, DOSDrive
 
 INF = float("inf")
@@ -150,7 +151,7 @@ class ClockFirst(DOSBus):
 
     def _lines(self, t):
         lines = super()._lines(t)
-        return lines & ~IEC_DATA if t < self.reset_at + self.data_s else lines
+        return lines & ~Lines.DATA if t < self.reset_at + self.data_s else lines
 
 
 def held_by_a_drive(*devs, cls=ClockFirst, **kw):
@@ -306,10 +307,8 @@ def test_dos_status_rules():
     assert not bus.dos_ok("")
 
 
-def test_boot_deadline_matches_opencbm_reset_wait():
-    """OpenCBM's xum1541 reset documents a 1541 answering about 1.2 s after
-    RESET and bounds its own wait at 1.5 s; the derivation must agree."""
-    assert 0.9 < bus.diagnostic_cycles(64, 7) / 1e6 < 1.2 < bus.BOOT_S + 0.1 < 1.5
+def test_boot_deadline_covers_drive_diagnostics():
+    assert bus.diagnostic_cycles(64, 7) / 1e6 < bus.BOOT_S
     assert bus.BOOT_S == bus.diagnostic_cycles(128, 7) / 1e6
 
 
@@ -335,7 +334,7 @@ def test_console_exit_status(monkeypatch):
 def test_bus_line_masks():
     cbm = DOSBus([DOSDrive(8, boot_s=1)])
     cbm.reset()
-    assert cbm.iec_poll() == IEC_CLOCK | IEC_DATA
+    assert cbm.iec_poll() == Lines.CLK | Lines.DATA
     cbm.sleep(1)
     assert cbm.iec_poll() == 0
 
@@ -380,7 +379,7 @@ def test_failed_untalk_reports_the_talker(capsys):
     cbm = DOSBus([DOSDrive(8)])
 
     def fail(*_):
-        raise OpenCBMError("stalled")
+        raise XumerError("stalled")
 
     cbm.raw_read = cbm.untalk = fail
     _, recs = run(cbm, "dir 8", capsys=capsys)
@@ -465,11 +464,11 @@ class WedgedAdapter(DOSBus):
     def __init__(self, drives, fails=False):
         super().__init__(drives)
         self.fails, self.wedged, self.calls = fails, True, []
-        self.host_lines = IEC_CLOCK | IEC_DATA
+        self.host_lines = Lines.CLK | Lines.DATA
 
     def reset(self):
         if self.wedged and self.fails:
-            raise OpenCBMError("cbm_reset: timeout")
+            raise XumerError("cbm_reset: timeout")
         if not self.wedged:
             super().reset()
 
@@ -488,7 +487,7 @@ class OldFirmware(WedgedAdapter):
 
     def adapter_reset(self, reset_bus=True):
         self.calls.append(("adapter_reset", reset_bus))
-        raise OpenCBMError("cbm_adapter_reset returned -1")
+        raise XumerError("cbm_adapter_reset returned -1")
 
 
 class USBResettable(OldFirmware):
@@ -588,7 +587,7 @@ def test_failed_adapter_reset_falls_back_to_a_usb_reset(capsys):
     out, recs = run(cbm, "reset", "wait 8", capsys=capsys)
     assert out["ok"] and cbm.calls == [("adapter_reset", False), ("usb_reset",)]
     assert recs[0]["recovery"] == {
-        "adapter_reset": "OpenCBMError: cbm_adapter_reset returned -1",
+        "adapter_reset": "XumerError: cbm_adapter_reset returned -1",
         "usb_reset": "ok",
         "held_by": "adapter",
         "pulses": 1,
@@ -605,7 +604,7 @@ def test_adapter_that_cannot_be_reset_is_an_error(cls, capsys):
     else:
         cbm, error = cls(booting(8), fails=True), "cbm_adapter_reset returned -1"
     out, recs = run(cbm, "reset", "wait 8", capsys=capsys)
-    assert recs[0]["error"] == f"OpenCBMError: {error}" and len(recs) == 2
+    assert recs[0]["error"] == f"XumerError: {error}" and len(recs) == 2
     assert recs[0]["bus"]["low"] == ["CLK", "DATA"] and not out["ok"]
     assert not cbm.log and cbm.resets == (1 if cls is None else 0)
 

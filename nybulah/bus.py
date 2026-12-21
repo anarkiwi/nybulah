@@ -20,19 +20,11 @@ from tqdm import tqdm
 from xumer.adapter import Adapter
 from xumer.constants import Lines
 from xumer import safety
+from xumer.dos import DOS_TIMEOUT_S
 from xumer.errors import DeviceNotPresent, XumerError
 
 from . import ramprobe, tool
 from .link import BusError
-from .opencbm import (
-    IEC_ATN,
-    IEC_CLOCK,
-    IEC_DATA,
-    IEC_RESET,
-    IEC_SRQ,
-    IO_TIMEOUT_MS,
-    OpenCBMError,
-)
 
 STEPS = """steps (one per argument or per --script line, # comments):
   reset                  pulse RESET; wait until no drive holds CLK or DATA
@@ -65,8 +57,6 @@ OPS = (
     "dir",
     "identify",
 )
-LINES = {"ATN": IEC_ATN, "CLK": IEC_CLOCK, "DATA": IEC_DATA, "RESET": IEC_RESET}
-LINES["SRQ"] = IEC_SRQ
 RELEASED = ("adapter reset", "reset after adapter reset")
 
 
@@ -172,13 +162,11 @@ class Bus:  # pylint: disable=too-many-instance-attributes
     transactions; a running one may take the longest its kind can legitimately need.
     """
 
-    def __init__(self, cbm, outer_s=OUTER_S, io_s=IO_TIMEOUT_MS / 1000):
+    def __init__(self, cbm, outer_s=OUTER_S, io_s=DOS_TIMEOUT_S):
         self.cbm, self.outer_s, self.io_s = cbm, outer_s, io_s
         self.allow_disk_write = False
         self.stop = threading.Event()
         self.hardware = isinstance(cbm, Adapter)
-        self.bits = Lines.__members__ if self.hardware else LINES
-        self.clk, self.data = self.bits["CLK"], self.bits["DATA"]
         self.clock = (
             cbm.clock.monotonic
             if self.hardware
@@ -214,31 +202,29 @@ class Bus:  # pylint: disable=too-many-instance-attributes
         now = self.clock()
         if self.first_sample is None:
             self.first_sample = now
-        both = self.clk | self.data
+        both = Lines.CLK | Lines.DATA
         if lines & both and self.free_since is not None and self.last is not None:
             self.quiet = max(self.quiet, now - self.free_since)
         self.free_since = None if lines & both else self.free_since or now
         if lines != self.last:
             t, tl = self.rel(), self.timeline
-            tl["transitions"].append(
-                [t, [n for n, b in self.bits.items() if lines & b]]
-            )
-            for n, b in self.bits.items():
+            tl["transitions"].append([t, [bit.name for bit in Lines if lines & bit]])
+            for b in Lines:
                 if self.last is not None and self.last & b and not lines & b:
-                    tl["released"][n] = t
+                    tl["released"][b.name] = t
             self.last = lines
-        for name, bit in self.bits.items():
+        for bit in Lines:
             if lines & bit:
-                self.low.setdefault(name, now)
+                self.low.setdefault(bit.name, now)
             else:
-                self.low.pop(name, None)
+                self.low.pop(bit.name, None)
         return lines
 
     def snapshot(self):
         """Lines low and for how long, time since reset and ATN, who is addressed."""
         try:
             self.sample()
-        except (OpenCBMError, XumerError) as e:
+        except XumerError as e:
             return {"error": f"iec_poll: {e}"}
         now, reset = self.clock(), self.reset_at
 
@@ -283,7 +269,7 @@ class Bus:  # pylint: disable=too-many-instance-attributes
             if self.hardware:
                 self.cbm.set_lines(release=Lines.ATN | Lines.CLK | Lines.DATA)
             else:
-                self.cbm.iec_release(IEC_ATN | IEC_CLOCK | IEC_DATA)
+                self.cbm.iec_release(Lines.ATN | Lines.CLK | Lines.DATA)
 
     def timeout(self, seconds):
         """The adapter's I/O timeout for the next call."""
@@ -297,8 +283,7 @@ class Bus:  # pylint: disable=too-many-instance-attributes
 
     def restore(self):
         """Give the adapter back its default I/O timeout."""
-        if self.set_timeout:
-            self.set_timeout(IO_TIMEOUT_MS)
+        self.timeout(DOS_TIMEOUT_S)
 
     def attempts(self, limit):
         """Yield for each try: now, then after T_AT, doubling, the last at limit."""
@@ -320,7 +305,7 @@ class Bus:  # pylint: disable=too-many-instance-attributes
         self.idle()
         delay = T_AT
         while True:
-            held = self.sample() & (self.clk | self.data)
+            held = self.sample() & (Lines.CLK | Lines.DATA)
             free_for = 0.0 if held else self.clock() - self.free_since
             left = limit - self.clock()
             if not held and (free_for >= self.quiet or left <= 0):
@@ -332,10 +317,10 @@ class Bus:  # pylint: disable=too-many-instance-attributes
             if self.stopped:
                 raise Interrupted(self.stopped)
             wait = left if held else min(left, self.quiet - free_for)
-            line = self.data if held & self.data or not held else self.clk
+            line = Lines.DATA if held & Lines.DATA or not held else Lines.CLK
             t0 = self.clock()
             self.timeout(wait)
-            with contextlib.suppress(OpenCBMError, XumerError):
+            with contextlib.suppress(XumerError):
                 if self.hardware:
                     self.cbm.wait_lines(line, 0 if held else line, timeout=wait)
                 else:
@@ -346,7 +331,7 @@ class Bus:  # pylint: disable=too-many-instance-attributes
 
     def held_report(self, held):
         """Plain words for lines still held at the outer limit."""
-        names = " and ".join(n for n, b in self.bits.items() if held & b)
+        names = " and ".join(bit.name for bit in Lines if held & bit)
         start = "the reset" if self.reset_at is not None else "this run started"
         tl = self.timeline
         released = tl["released"] or "never"
@@ -412,16 +397,11 @@ class Bus:  # pylint: disable=too-many-instance-attributes
             return self._reset("reset")
         except BusHeld:
             return self.adapterreset(was_held=True)
-        except (OpenCBMError, XumerError):
+        except XumerError:
             return self.adapterreset()
 
     def release_adapter(self, was_held=False):
-        """Reset the adapter alone (cbm_adapter_reset without the bus flag): it
-        aborts any transfer, clears its endpoint stalls, releases ATN, CLK, DATA
-        and SRQ and reinitialises its port, and answers only once that is done.
-        A USB reset stands in only when that control request fails. Returns the
-        record: each reset's outcome and, for lines held (was_held) or held
-        right after, who holds them: lines held after it are a drive's."""
+        """Resync the adapter and release its outputs without resetting drives."""
         if self.hardware:
             self.cbm.resync()
             self.cbm.set_lines(release=Lines.ATN | Lines.CLK | Lines.DATA | Lines.SRQ)
@@ -432,10 +412,10 @@ class Bus:  # pylint: disable=too-many-instance-attributes
         try:
             adapter_reset = getattr(self.cbm, "adapter_reset", None)
             if adapter_reset is None:
-                raise OpenCBMError("adapter cannot be reset by command")
+                raise XumerError("adapter cannot be reset by command")
             adapter_reset(reset_bus=False)
             rec["adapter_reset"] = "ok"
-        except OpenCBMError as e:
+        except XumerError as e:
             rec["adapter_reset"] = f"{type(e).__name__}: {e}"
             usb_reset = getattr(self.cbm, "usb_reset", None)
             if usb_reset is None:
@@ -444,7 +424,7 @@ class Bus:  # pylint: disable=too-many-instance-attributes
             rec["usb_reset"] = "ok"
         self.hands_off = False
         self._timeline("adapter reset")
-        held = self.sample() & (self.clk | self.data)
+        held = self.sample() & (Lines.CLK | Lines.DATA)
         if held or was_held:
             rec["held_by"] = "drive" if held else "adapter"
         return rec
@@ -562,7 +542,7 @@ class Bus:  # pylint: disable=too-many-instance-attributes
             self.arm(self.io_s)
             try:
                 found[dev] = self.models[dev] = ramprobe.identify_model(self.cbm, dev)
-            except (OpenCBMError, DeviceNotPresent):
+            except DeviceNotPresent:
                 continue
             except ValueError as e:
                 found[dev] = str(e)
@@ -586,7 +566,7 @@ def recover(cbm, dev, resets=2, timeout=None):
                 return bus.ready(dev, bus.boot_limit(), bus.outer_s)
             except BusHeld as e:
                 raise DriveUnresponsive(f"device {dev}: {e}") from e
-            except (BusError, OpenCBMError, XumerError) as e:
+            except (BusError, XumerError) as e:
                 error = e
     finally:
         bus.restore()
@@ -655,7 +635,7 @@ class Script:
             rec["result"] = "ok" if dos_ok(rec.get("status")) else "dos-error"
         except Interrupted:
             rec["result"] = "interrupted"
-        except (BusError, OpenCBMError, XumerError, ValueError) as e:
+        except (BusError, XumerError, ValueError) as e:
             rec |= {"result": "error", "error": f"{type(e).__name__}: {e}"}
             if isinstance(e, BusHeld):
                 self.held, culprit = str(e), None
@@ -770,8 +750,8 @@ def add_arguments(ap):
     ap.add_argument(
         "--command-seconds",
         type=float,
-        default=IO_TIMEOUT_MS / 1000,
-        help="time a DOS command may take (default: the adapter I/O timeout)",
+        default=DOS_TIMEOUT_S,
+        help="time a DOS command may take (default: the DOS command timeout)",
     )
 
 

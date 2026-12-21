@@ -3,7 +3,7 @@
 from jennings.assembler import Assembler
 from jennings.devices.mpu6502 import MPU
 
-from nybulah.opencbm import IEC_CLOCK, IEC_DATA, IEC_SRQ
+from nybulah.iec import IEC_CLOCK, IEC_DATA, IEC_SRQ
 from nybulah.sim import Bus, IdleFastDrive, dos_call, make
 from nybulah.simhost import SimCBM
 

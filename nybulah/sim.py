@@ -9,21 +9,15 @@ import math
 
 import numpy as np
 from vagrant_moses.drive import RETURN_TRAP, Disk, Drive, Drives, MfmDisk
-from vagrant_moses.iec import LINES
 
-from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA, IEC_RESET, IEC_SRQ, OpenCBMError
+from xumer.errors import XumerError
+
+from .iec import IEC_ATN, IEC_CLOCK, IEC_DATA, IEC_SRQ
 
 MODELS = ("1541", "1571", "1581")
 ROM_SIZE = {"1541": 0x4000, "1571": 0x8000, "1581": 0x8000}
 EXPANSION = {"1541": ((0x8000, 0xA000),), "1571": ((0x6000, 0x8000),), "1581": ()}
-NAMES = ((IEC_ATN, "atn"), (IEC_CLOCK, "clk"), (IEC_DATA, "data"), (IEC_SRQ, "srq"))
 IEC_ALL = IEC_ATN | IEC_CLOCK | IEC_DATA | IEC_SRQ
-VM_BITS = tuple(
-    (bit, 1 << LINES[name]) for bit, name in NAMES + ((IEC_RESET, "reset"),)
-)
-# vm line masks (bit LINES[name], set while low) of IEC bits, and IEC bits of vm masks
-IEC_LOW = tuple(sum(vm for bit, vm in VM_BITS if v & bit) for v in range(32))
-LOW_IEC = tuple(sum(bit for bit, vm in VM_BITS if v & vm) for v in range(32))
 # DOS's LSNADR and TLKADR, compared with each ATN command byte (1541/1571 $E8A9)
 LSNADR, TLKADR, LISTEN, TALK = 0x77, 0x78, 0x20, 0x40
 DOS_TRACK = 0x22
@@ -41,11 +35,11 @@ DOS_CIA = {0: 0xFE, 1: 0xD5, 2: 0x65, 3: 0x3A, 4: 6, 5: 0, 13: 0x9A, 14: 0x01}
 DOS_CIA |= {6: 0x20, 7: 0x4E, 15: 0x11}
 
 
-class SimTimeout(OpenCBMError):
+class SimTimeout(XumerError):
     """A simulated wait ran past its cycle budget."""
 
 
-class HostGone(OpenCBMError):
+class HostGone(XumerError):
     """The simulated adapter vanished mid-transfer."""
 
 
@@ -126,7 +120,7 @@ def dos_peer(bus, model, unit, dos_rom, boot_s=2.0):
 
 
 def bits(named):
-    """IEC bits (opencbm) of the lines a ``{name: high}`` view shows low."""
+    """IEC bits (xumer) of the lines a ``{name: high}`` view shows low."""
     return (
         (0 if named["atn"] else IEC_ATN)
         | (0 if named["clk"] else IEC_CLOCK)
@@ -219,14 +213,14 @@ class Bus:
         if self.wires is not None:
             wired = value | self.peer_lines() if self.peers else value
             at = self._ahead() if at_us is None else at_us
-            self.wires.set_host_low(IEC_LOW[wired & IEC_ALL], at)
+            self.wires.set_host_low(wired & IEC_ALL, at)
         if released & IEC_SRQ:
             for p in self.peers:
                 p.srq_rise()
 
     def hosted(self, low, srq_rises=0):
         """Take the lines a host program left held (a vm mask) and its SRQ releases."""
-        self._host = LOW_IEC[low & IEC_LOW[IEC_ALL]]
+        self._host = low & IEC_ALL
         for _ in range(srq_rises):
             for p in self.peers:
                 p.srq_rise()
@@ -240,7 +234,7 @@ class Bus:
 
     def _apply(self):
         if self.wires is not None:
-            self.wires.set_host_low(IEC_LOW[(self._host | self.peer_lines()) & IEC_ALL])
+            self.wires.set_host_low((self._host | self.peer_lines()) & IEC_ALL)
 
     def lines(self):
         """Wired-OR state (IEC bits asserted), now or where the last wait saw its level."""
@@ -248,20 +242,20 @@ class Bus:
             return self._host | self.peer_lines()
         at = self._ahead()
         if at is None:
-            return LOW_IEC[self.wires.lines_low] & IEC_ALL
+            return self.wires.lines_low & IEC_ALL
         return bits(self.drives[0].lines_at(at))
 
     def run_until(self, limit, watch=0xFF):
         """Run the drives until one changes a watched line it drives, a call returns or
         ``limit`` cycles pass: (reason, cycles run)."""
         c0 = self.drives[0].cycles
-        why, cycle, _ = self.wires.run_until_low(IEC_LOW[watch & IEC_ALL], int(limit))
+        why, cycle, _ = self.wires.run_until_low(watch & IEC_ALL, int(limit))
         return why, cycle - c0
 
     def wait(self, line, state, limit):
         """Run the drives until ``line`` (an IEC bit) reads ``state`` (asserted), rise
         included, a call returns or ``limit`` cycles pass: (reason, cycles run)."""
-        c0, mask = self.drives[0].cycles, IEC_LOW[line & IEC_ALL]
+        c0, mask = self.drives[0].cycles, line & IEC_ALL
         why, cycle, _, at = self.wires.wait_low(mask, mask if state else 0, int(limit))
         if why == "reached":
             self.at = at

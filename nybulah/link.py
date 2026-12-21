@@ -2,7 +2,7 @@
 
 import struct
 
-from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA
+from .iec import IEC_ATN, IEC_CLOCK, IEC_DATA
 
 BASE = 0x0500
 CLOCK_HZ = 1_000_000

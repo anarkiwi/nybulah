@@ -2,7 +2,8 @@ import struct
 
 import pytest
 from xsim import (
-    FIRMWARE,
+    BURST_MODES,
+    check_round_trip,
     SPARE,
     ZP,
     assert_returned,
@@ -12,15 +13,17 @@ from xsim import (
     steady_cycles,
     trace,
 )
+from xumer.errors import XumerError
 
 from nybulah import simx
 from nybulah.fastx import CHUNK, PA_2MHZ, ChecksumError, XBLink, xsum
 from nybulah.monitor import CLOCK_HZ, VIA1_ORA, WATCHDOG_S, Monitor
-from nybulah.opencbm import IEC_CLOCK, IEC_DATA, OpenCBMError
+
+from nybulah.iec import IEC_CLOCK, IEC_DATA
 from nybulah.sim import HostGone
 
 MODELS = [("1541", 1.0, 0x8000), ("1571", 0.5, 0x6000)]
-DEVICES = [(9, 9), (10, 8), (10, 9), (10, 10), (10, 11)]
+DEVICES = [(False, 9), (True, 8), (True, 9), (True, 10), (True, 11)]
 
 
 @pytest.mark.parametrize("n", [0, 1, 255, 256, 1000])
@@ -31,21 +34,11 @@ def test_xsum_matches_6502_semantics(n):
 
 @pytest.mark.parametrize("model,cyc,base", MODELS)
 @pytest.mark.parametrize("peers", [0, 2])
-@pytest.mark.parametrize("fw,dev", DEVICES)
-def test_block_round_trip(model, cyc, base, peers, fw, dev):
-    cbm, mon = session(model, cyc, peers, fw=fw, dev=dev)
-    assert isinstance(mon.link, XBLink) == (fw >= 10)
-    data = rand(0x1A5, peers + dev)
-    mon.write(base + 0xF3, data)
-    assert cbm.drive.read(base + 0xF3, len(data)) == data
-    assert mon.read(base + 0xF3, len(data)) == data
-    assert mon.read(base, 0) == b""
-    mon.write(base, b"")
-    assert mon.link.rejects == cbm.retracts == 0
-    mon.write(SPARE, bytes([0xA9, 0x12, 0xA2, 0x34, 0xA0, 0x56, 0x60]))
-    assert mon.jsr(SPARE) == (0x12, 0x34, 0x56)
-    mon.stop()
-    cbm.settle()
+@pytest.mark.parametrize("burst,dev", DEVICES)
+def test_block_round_trip(model, cyc, base, peers, burst, dev):
+    cbm, mon = session(model, cyc, peers, burst=burst, dev=dev)
+    assert isinstance(mon.link, XBLink) is burst
+    check_round_trip(cbm, mon, base, peers + dev)
     assert_returned(cbm)
     assert not cbm.bus.lines() & (IEC_DATA | IEC_CLOCK)
 
@@ -132,9 +125,9 @@ def test_violating_margins_corrupts(model, cyc, base, op):
 
 
 @pytest.mark.parametrize("op", ["read", "write"])
-@pytest.mark.parametrize("fw", FIRMWARE)
-def test_corrupt_pair_is_retried(op, fw):
-    cbm, mon = session(fw=fw)
+@pytest.mark.parametrize("burst", BURST_MODES)
+def test_corrupt_pair_is_retried(op, burst):
+    cbm, mon = session(burst=burst)
     data = rand(100, 3)
     cbm.drive.write(0x8000, data)
     cbm.faults[cbm.ordinal + 20] = (2, IEC_DATA)
@@ -146,9 +139,9 @@ def test_corrupt_pair_is_retried(op, fw):
     assert mon.link.rejects == 1
 
 
-@pytest.mark.parametrize("fw", FIRMWARE)
-def test_persistent_corruption_raises(fw):
-    _, mon = session(retries=1, fw=fw)
+@pytest.mark.parametrize("burst", BURST_MODES)
+def test_persistent_corruption_raises(burst):
+    _, mon = session(retries=1, burst=burst)
     read = mon.link.rx
 
     def flipped(n):
@@ -161,23 +154,23 @@ def test_persistent_corruption_raises(fw):
     assert mon.link.rejects == 2
 
 
-@pytest.mark.parametrize("fw", FIRMWARE)
-def test_backpressure_and_slow_drive(fw):
-    cbm, mon = session(slice_us=300.0, fw=fw)
+@pytest.mark.parametrize("burst", BURST_MODES)
+def test_backpressure_and_slow_drive(burst):
+    cbm, mon = session(slice_us=300.0, burst=burst)
     data = rand(200, 9)
     cbm.drive.write(0x8000, data)
     cbm.pause[cbm.ordinal + 70] = 5000.0
     assert mon.read(0x8000, 200) == data
-    # dex/bne nested delay of ~5 ms, then rts
+    # Nested decrement loops keep the drive busy across adapter slices.
     loop = bytes([0xA0, 0x04, 0xA2, 0x00, 0xCA, 0xD0, 0xFD, 0x88, 0xD0, 0xF8, 0x60])
     mon.write(SPARE, loop)
     assert mon.jsr(SPARE)[1:] == (0, 0)
     assert cbm.retracts > 0
 
 
-@pytest.mark.parametrize("fw", FIRMWARE)
-def test_adapter_timeout_when_drive_gone(fw):
-    cbm, mon = session(timeout_us=2_000.0, slice_us=500.0, fw=fw)
+@pytest.mark.parametrize("burst", BURST_MODES)
+def test_adapter_timeout_when_drive_gone(burst):
+    cbm, mon = session(timeout_us=2_000.0, slice_us=500.0, burst=burst)
     speed = mon.link.speeds[False]
     mon.stop()
     cbm.settle()
@@ -206,9 +199,9 @@ def test_host_vanishes_drive_times_out(op):
     assert_returned(cbm)
 
 
-@pytest.mark.parametrize("fw", FIRMWARE)
-def test_transport_error_is_recoverable(fw):
-    cbm, mon = session(fw=fw)
+@pytest.mark.parametrize("burst", BURST_MODES)
+def test_transport_error_is_recoverable(burst):
+    cbm, mon = session(burst=burst)
     data = rand(150, 4)
     cbm.drive.write(0x8000, data)
     cbm.vanish_at = cbm.ordinal + 70
@@ -219,23 +212,23 @@ def test_transport_error_is_recoverable(fw):
     assert mon.read(0x8000, 150) == data
 
 
-@pytest.mark.parametrize("fw", FIRMWARE)
-def test_context_manager_recovers_on_error(fw):
-    cbm, mon = session(fw=fw)
+@pytest.mark.parametrize("burst", BURST_MODES)
+def test_context_manager_recovers_on_error(burst):
+    cbm, mon = session(burst=burst)
     mon.stop()
     cbm.drive.write(SPARE, b"\x60")
-    with pytest.raises(OpenCBMError) as e:
+    with pytest.raises(XumerError) as e:
         with Monitor(cbm, 9, "s3") as m:
-            cbm.vanish_at = cbm.ordinal + (4 if fw < 10 else 6)  # first reply byte
+            cbm.vanish_at = cbm.ordinal + (6 if burst else 4)  # first reply byte
             m.jsr(SPARE)
     assert e.value.recovered.startswith("73,")
     assert cbm.drive.halted and not m.running
 
 
-@pytest.mark.parametrize("fw", FIRMWARE)
-def test_rejects_code_without_tag(fw):
+@pytest.mark.parametrize("burst", BURST_MODES)
+def test_rejects_code_without_tag(burst):
     with pytest.raises(ValueError, match="tag"):
-        Monitor(simx.make(firmware=fw), 8, "s3", code=b"\x60")
+        Monitor(simx.make(burst=burst), 8, "s3", code=b"\x60")
 
 
 def test_make_rejects_unknown_option():
@@ -265,9 +258,9 @@ def test_timing_report(capsys):
     assert IEC_CLOCK
 
 
-@pytest.mark.parametrize("fw", FIRMWARE)
-def test_1571_switches_to_2mhz_and_back(fw):
-    cbm, mon = session("1571", 1.0, fw=fw)
+@pytest.mark.parametrize("burst", BURST_MODES)
+def test_1571_switches_to_2mhz_and_back(burst):
+    cbm, mon = session("1571", 1.0, burst=burst)
     idle = mon.idle_s
     mon.set_fast(True)
     assert cbm.drive.hz == 2_000_000 and mon.idle_s == idle / 2
@@ -300,15 +293,15 @@ def test_1571_session_keeps_dos_at_2mhz():
     assert_returned(cbm)
 
 
-@pytest.mark.parametrize("fw", FIRMWARE)
-def test_2mhz_needs_the_2mhz_adapter_timing(fw):
-    cbm, mon = session("1571", 1.0, fw=fw)
+@pytest.mark.parametrize("burst", BURST_MODES)
+def test_2mhz_needs_the_2mhz_adapter_timing(burst):
+    cbm, mon = session("1571", 1.0, burst=burst)
     mon.set_fast(True)
     speed = mon.link.speeds[False]
     mon.link.rx = getattr(cbm, f"{speed}_read")
     mon.link.tx = getattr(cbm, f"{speed}_write")
     mon.link.retries = 0
-    with pytest.raises((ChecksumError, OpenCBMError)):
+    with pytest.raises((ChecksumError, XumerError)):
         mon.write(0x6000, rand(64))
         mon.read(0x6000, 64)
 

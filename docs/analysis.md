@@ -1,7 +1,7 @@
 # Analysis layer
 
 `nybulah.analysis` and `nybulah.formats` work on raw track data only. They do not
-import any transport code (`monitor`, `opencbm`, `sim`).
+import any transport code (`monitor`, `xhost`, `sim`).
 
 The track codecs and image formats come from vagrant-moses (`vagrant_moses.images`,
 documented in its `docs/images.md`): GCR (`gcr`), sectors (`sector`), byte-ready

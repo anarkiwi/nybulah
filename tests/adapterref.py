@@ -8,8 +8,8 @@ Each loop steps its own polls, samples and line changes over ``run_until``,
 # pylint: disable=protected-access
 from nybulah import adapterprog as prog
 from nybulah import stream as fmt
-from nybulah.opencbm import IEC_CLOCK, IEC_DATA, IEC_SRQ
-from nybulah.sim import IEC_LOW, LOW_IEC, HostGone
+from nybulah.iec import IEC_CLOCK, IEC_DATA, IEC_SRQ
+from nybulah.sim import HostGone
 from nybulah.simsrq import SRQ_POLL, STREAM_TIMEOUT_US, USB_PACKET_US, UsbIn
 from nybulah.simx import FOUND_AT, GRACE, XB_BURST, XB_RECV_PAIRS, XB_SEND_PAIRS
 from nybulah.simx import XError, XTimeout, encode, out_banks
@@ -24,7 +24,7 @@ class Adapter:
         self.sim, self.d = sim, sim.drive
         self.clk = prog.Clock(origin, prog.clock_hz(sim.ppm))
         self.sync = prog.clocks(sim.timing.sync)
-        self.held = IEC_LOW[sim.bus.host_lines]
+        self.held = sim.bus.host_lines
         self.rises = self.last = 0
 
     def _to(self, t):
@@ -82,16 +82,15 @@ def go_sync(sim, n, go, line):
     a = Adapter(sim, start)
     poll, part = prog.clocks(sim.timing.poll), prog.clocks(sim.timing.slice)
     grace = prog.clocks(GRACE * sim.timing.cyc)
-    g, w = IEC_LOW[go], IEC_LOW[line]
     base, slices = 0, 0
     while True:
-        a.out(base, g, ALL & ~g)
-        c = a.edge(w, base, poll, part // poll + 1)
+        a.out(base, go, ALL & ~go)
+        c = a.edge(line, base, poll, part // poll + 1)
         if c is not None:
             break
         sim.count["retracts"] += 1
-        a.out(base + part, 0, g)
-        c = a.poll(w, w, base + part, poll, grace // poll + 1)[0]
+        a.out(base + part, 0, go)
+        c = a.poll(line, line, base + part, poll, grace // poll + 1)[0]
         if c is not None:
             break
         slices += 1
@@ -109,7 +108,7 @@ def go_sync(sim, n, go, line):
 
 def _level(a, c, ordinal, k):
     """IEC lines asserted at clock c's sample, the fault on (ordinal, k) flipped."""
-    return LOW_IEC[a.read(c) & 0x1F] ^ a.sim._flip(k, ordinal)
+    return (a.read(c) & 0x1F) ^ a.sim._flip(k, ordinal)
 
 
 def xb_read(sim, size, f=None):

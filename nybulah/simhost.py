@@ -1,9 +1,11 @@
-"""Host stand-ins for the simulated drives: SimCBM (the OpenCBM API subset over the
-simulated IEC bus, xum1541 transfers), SimMonitor (drive calls without a bus) and
+"""Host stand-ins for the simulated drives: SimCBM (timed transfers over the
+simulated IEC bus), SimMonitor (drive calls without a bus) and
 DOSBus (DOS-level drives with boot and command times, for bus scripts).
 """
 
-from .opencbm import IEC_ATN, IEC_CLOCK, IEC_DATA, OpenCBMError
+from xumer.errors import DeviceNotPresent, XumerError
+
+from .iec import IEC_ATN, IEC_CLOCK, IEC_DATA
 from .sim import LSNADR, TLKADR, Bus, HostGone, SimTimeout, dos_call, make, returned
 from .sim import reset as reset_drive
 
@@ -18,7 +20,7 @@ LISTEN, TALK, SECOND, UNLISTEN, UNTALK = 0x20, 0x40, 0x60, 0x3F, 0x5F
 
 
 class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-methods
-    """OpenCBM stand-in driving native drives sharing one bus, DOS modelled host-side.
+    """Simulated host driving native drives sharing one bus, DOS modelled host-side.
 
     DOS answers once a call has returned and, after RESET pulses, once
     ``resets_to_boot`` of them have passed; gap idles the drives that many cycles
@@ -83,7 +85,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
     def _dos(self, dev):
         d = self._answering(dev)
         if d is None:
-            raise OpenCBMError(f"device {dev} not responding")
+            raise DeviceNotPresent(f"device {dev} not responding")
         return d
 
     def _step(self, budget=0):
@@ -128,7 +130,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             self._cut[1] -= 1
 
     def _atn(self, dev, talk=False):
-        """Command bytes OpenCBM sends under ATN around a DOS call, as the DOS-level
+        """Command bytes sent under ATN around a DOS call, as the DOS-level
         peers that decode them (IdleFastDrive) see them."""
         seq = [LISTEN | dev, SECOND | 15, UNLISTEN]
         seq += [TALK | dev, SECOND | 15, UNTALK] if talk else []
@@ -151,7 +153,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         return code, desc
 
     def status(self, dev):
-        """Error channel; OpenCBM reports a silent drive as 99, DRIVER ERROR."""
+        """Error channel; report a silent drive as 99, DRIVER ERROR."""
         d = self._answering(dev)
         if d is None:
             return "99, DRIVER ERROR,00,00"
@@ -177,7 +179,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         return out
 
     def command(self, dev, cmd):
-        """Only M-E is modelled; like the xum1541, the host keeps CLK afterwards."""
+        """Only M-E is modelled; the host keeps CLK afterwards."""
         assert cmd[:3] == b"M-E"
         dos_call(self._dos(dev), cmd[3] | cmd[4] << 8)
         self.pending[dev] = self.boots[dev]
@@ -229,7 +231,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         return bytes(out)
 
     def s1_read(self, size):
-        """xum1541 s1_read_byte, size times."""
+        """s1_read_byte, size times."""
         return self._read(size, self._s1_byte)
 
     def _s1_byte(self):
@@ -247,7 +249,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         return c
 
     def s1_write(self, data):
-        """xum1541 s1_write_byte for each byte."""
+        """s1_write_byte for each byte."""
         for c in bytes(data):
             self._byte()
             for _ in range(8):
@@ -266,7 +268,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         return 0x80 if self._asserted(IEC_DATA) else 0
 
     def s2_read(self, size):
-        """xum1541 s2_read_byte, size times."""
+        """s2_read_byte, size times."""
         return self._read(size, self._s2_byte)
 
     def _s2_byte(self):
@@ -281,7 +283,7 @@ class SimCBM:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         return c
 
     def s2_write(self, data):
-        """xum1541 s2_write_byte for each byte."""
+        """s2_write_byte for each byte."""
         for c in bytes(data):
             self._byte()
             for _ in range(4):
@@ -361,7 +363,7 @@ class DOSDrive:
 
 
 class DOSBus:  # pylint: disable=too-many-instance-attributes
-    """OpenCBM stand-in over DOSDrives on a virtual clock (clock(), sleep()).
+    """Simulated host over DOSDrives on a virtual clock (clock(), sleep()).
 
     ATN waits for every DOS to idle up to the I/O timeout. ``log``: ATN
     sequences; ``writes``: everything sent; ``aborts``: sequences given up on a
@@ -393,7 +395,7 @@ class DOSBus:  # pylint: disable=too-many-instance-attributes
         self.closed = True
 
     def set_timeout(self, ms):
-        """xum1541 I/O idle timeout, in deciseconds."""
+        """I/O idle timeout, in deciseconds."""
         self.timeout = -(-ms // 100) / 10 if ms else float("inf")
         return True
 
@@ -436,7 +438,7 @@ class DOSBus:  # pylint: disable=too-many-instance-attributes
                 self.now = t
                 return self._lines(t)
         self.now += self.timeout
-        raise OpenCBMError("iec_wait timeout")
+        raise XumerError("iec_wait timeout")
 
     def iec_release(self, lines):
         """Release host lines."""
@@ -455,13 +457,13 @@ class DOSBus:  # pylint: disable=too-many-instance-attributes
             self.violations.append((self.now, kind, dev, busy, self.addressed))
         if not self.drives:
             self.now += self.NO_ACK_S
-            raise OpenCBMError("no device acknowledged ATN")
+            raise DeviceNotPresent("no device acknowledged ATN")
         ready = max(d.busy for d in self.drives.values())
         if ready - self.now > self.timeout:
             self.aborts.append((self.now + self.timeout, kind, dev, busy))
             self.now += self.timeout
             self.host_lines = 0
-            raise OpenCBMError("adapter I/O timeout")
+            raise XumerError("adapter I/O timeout")
         self.now = max(self.now, ready)
         return self.drives.get(dev)
 
@@ -469,21 +471,21 @@ class DOSBus:  # pylint: disable=too-many-instance-attributes
         d = self._atn("listen", dev)
         if d is None:
             self.now += self.NO_ACK_S
-            raise OpenCBMError(f"device {dev} not present")
+            raise DeviceNotPresent(f"device {dev} not present")
         return d
 
     def _talker(self, dev):
         d = self._atn("talk", dev)
         if d is None:
             self.now += self.timeout
-            raise OpenCBMError(f"device {dev} never took CLK")
+            raise DeviceNotPresent(f"device {dev} never took CLK")
         return d
 
     def status(self, dev):
         """TALK 15, read, UNTALK; reading resets the channel to 00, OK."""
         try:
             d = self._talker(dev)
-        except OpenCBMError:
+        except XumerError:
             return "99 DRIVER ERROR,01,00"
         status, d.status = d.status, "00, OK,00,00"
         return status

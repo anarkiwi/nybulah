@@ -17,7 +17,11 @@ DEVS = {"1581": 9, "1571": 8}
 def rig(model):
     """(adapter, started s4 monitor) on a timed drive at 2 MHz."""
     cbm = simsrq.make(
-        1.0, model=model, dev=DEVS[model], firmware=12, timeout_us=WATCHDOG_IDLE_S * 1e6
+        1.0,
+        model=model,
+        dev=DEVS[model],
+        streaming=True,
+        timeout_us=WATCHDOG_IDLE_S * 1e6,
     )
     mon = Monitor(cbm, DEVS[model], "s4", clock=lambda: cbm.now * 1e-6)
     mon.start()

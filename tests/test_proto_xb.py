@@ -29,7 +29,7 @@ def test_xbsum_matches_6502_semantics(n):
 
 
 def test_bursts_align_to_addresses_and_chunks():
-    cbm, mon = session(fw=10)
+    cbm, mon = session(burst=True)
     mon.link.chunk = 0x200
     data = rand(0x500, 5)
     cbm.drive.write(0x8000, data)
@@ -44,7 +44,7 @@ def test_bursts_align_to_addresses_and_chunks():
 
 @pytest.mark.parametrize("model,cyc,base", MODELS)
 def test_drive_schedule_matches_timing_table(model, cyc, base):
-    cbm, mon = session(model, cyc, fw=10)
+    cbm, mon = session(model, cyc, burst=True)
     n = 5
     cbm.drive.write(base, rand(n))
     sends = [f[0] for f in trace(cbm, lambda: mon.read(base, n)) if len(f[0]) > 4]
@@ -64,7 +64,7 @@ def test_drive_schedule_matches_timing_table(model, cyc, base):
 
 @pytest.mark.parametrize("model,cyc", [("1541", 1.0), ("1571", 0.5)])
 def test_block_throughput(model, cyc):
-    cbm, mon = session(model, 1.0, fw=10)
+    cbm, mon = session(model, 1.0, burst=True)
     if cyc < 1:
         mon.set_fast(True)
     base = 0x8000 if model == "1541" else 0x6000
@@ -106,7 +106,7 @@ def margins(op, cyc):
 @pytest.mark.parametrize("seed", range(3))
 def test_margins_hold_with_worst_rise_and_jitter(model, cyc, base, op, seed):
     t, low, _ = margins(op, cyc)
-    cbm, mon = session(model, cyc, seed=seed, read_jitter=t.v, fw=10)
+    cbm, mon = session(model, cyc, seed=seed, read_jitter=t.v, burst=True)
     for skew in (-0.95 * low, 0.0, 0.95 * low):
         assert skewed(cbm, mon, op, base, skew)
 
@@ -115,7 +115,7 @@ def test_margins_hold_with_worst_rise_and_jitter(model, cyc, base, op, seed):
 @pytest.mark.parametrize("op", ["read", "write"])
 def test_violating_margins_corrupts(model, cyc, base, op):
     t, _, high = margins(op, cyc)
-    cbm, mon = session(model, cyc, fw=10)
+    cbm, mon = session(model, cyc, burst=True)
     beyond = high + (t.poll + t.rise) / 16 + 2 * t.v
     assert skewed(cbm, mon, op, base, 0.0)
     assert not skewed(cbm, mon, op, base, beyond)
@@ -127,7 +127,7 @@ def test_violating_margins_corrupts(model, cyc, base, op):
 def test_crystal_drift(model, cyc, base, op):
     t, _, high = margins(op, cyc)
     assert min(t.margin(200)) > 0
-    cbm, mon = session(model, cyc, read_jitter=t.v, fw=10)
+    cbm, mon = session(model, cyc, read_jitter=t.v, burst=True)
     for ppm in (-200.0, 200.0):
         assert skewed(cbm, mon, op, base, 0.0, ppm)
     n = simx.XB_BURST - 1
@@ -139,7 +139,7 @@ def test_crystal_drift(model, cyc, base, op):
 
 @pytest.mark.parametrize("op", [b"R", b"W"])
 def test_host_vanishes_drive_times_out(op):
-    cbm, mon = session(fw=10)
+    cbm, mon = session(burst=True)
     partial, cycles = vanish_mid_block(cbm, mon, op, 0x8000)
     assert len(partial) == 2 * simx.XB_BURST
     assert cycles <= CLOCK_HZ * WATCHDOG_S + 500
@@ -159,7 +159,7 @@ def test_timing_report(capsys):
 
 @pytest.mark.parametrize("n", [1, 31, 32, 33, 48, 63, 64, 65, 200])
 def test_write_bursts_wait_for_both_usb_banks(n):
-    cbm, mon = session(fw=10)
+    cbm, mon = session(burst=True)
     data = rand(n, n)
     mon.write(0x8000, data)
     assert cbm.drive.read(0x8000, n) == data
@@ -167,7 +167,7 @@ def test_write_bursts_wait_for_both_usb_banks(n):
 
 
 def test_busy_banks_as_a_mask_stalls_bursts_past_one_bank():
-    cbm, mon = session(fw=10, timeout_us=2_000.0, retries=0)
+    cbm, mon = session(burst=True, timeout_us=2_000.0, retries=0)
     cbm.out_ready = lambda k, cur, busy: cur >= k if k <= 32 else busy == 3
     mon.write(0x8000, rand(32))
     with pytest.raises(simx.XTimeout):

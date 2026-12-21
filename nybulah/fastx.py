@@ -1,17 +1,18 @@
 """S3/S4 links for Monitor: the X and SRQ transports with checked block transfers.
 
-XLink speaks firmware v9 X (per-byte go/SYNC, drive/proto_x.inc); XBLink the v10
+XLink speaks X (per-byte go/SYNC, drive/proto_x.inc); XBLink the
 burst form (drive/proto_xb.inc), chosen whenever the adapter supports it; SrqLink the
-v11 1571 SRQ fast serial (drive/proto_srq.inc) with the same commands and bursts.
+1571 and 1581 SRQ fast serial (drive/proto_srq.inc) with the same commands and bursts.
 """
 
 import struct
 
 import numpy as np
 from xumer.monitor import block_check
+from xumer.errors import XumerError
 
 from .link import BASE, WATCHDOG_IDLE_S, BusError, HandshakeTimeout, S1Link
-from .opencbm import IEC_CLOCK, IEC_DATA, OpenCBMError
+from .iec import IEC_CLOCK, IEC_DATA
 from .ramprobe import identify_model
 
 TAG = b"NYBX"
@@ -133,7 +134,7 @@ class XLink(S1Link):
         """Send bytes; a drive that takes none of them has left the monitor."""
         try:
             self.tx(payload)
-        except OpenCBMError as e:
+        except XumerError as e:
             if getattr(e, "partial", b""):
                 raise
             self.mon.running = False
@@ -182,7 +183,7 @@ class XLink(S1Link):
 
 
 class XBLink(XLink):
-    """Firmware v10 burst X: 5-byte command bursts (addr, len, op), checked blocks.
+    """Burst X: 5-byte command bursts (addr, len, op), checked blocks.
 
     The adapter cuts a transfer into XB_BURST-byte bursts from its start, the drive at
     XB_BURST-aligned addresses, so an unaligned block moves its head separately.
@@ -255,7 +256,7 @@ class XBLink(XLink):
 
 
 class SrqLink(XBLink):
-    """Firmware v11 SRQ fast serial on a 1571 or 1581: XBLink's commands, bursts and
+    """SRQ fast serial on a 1571 or 1581: XBLink's commands, bursts and
     chunks over the CIA shift register; checks are xsum in both directions."""
 
     code_name = "monitor_s4"

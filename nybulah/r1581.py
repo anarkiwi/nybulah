@@ -18,7 +18,6 @@ from . import mfmstream as ms
 from .analysis.mfm import ST_RNF
 from .link import WATCHDOG_IDLE_S, WATCHDOG_S, HandshakeTimeout
 from .monitor import open_session as Monitor, drivecode
-from .opencbm import flags
 
 CODE_BASE, CODE2, SPLIT = 0x0300, 0x0782, 0x0200
 CIA_PA = 0x4000
@@ -211,7 +210,7 @@ class Mfm1581:  # pylint: disable=too-many-instance-attributes
         pb = self._result(PB_AT, 1)[0]
         return (
             {"status": status, "track_register": track}
-            | flags(status, STATUS)
+            | {key: bool(status & bit) for bit, key in STATUS}
             | pa_state(pa, pb)
         )
 
