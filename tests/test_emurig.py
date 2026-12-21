@@ -9,7 +9,7 @@ from vagrant_moses.images.sector import header_tracks
 from xumer.constants import IEC, Lines, Op
 from xumer.errors import XumerError, XumerTimeout
 
-from nybulah import mfmstream, r1581, rehearse
+from nybulah import cli, mfmstream, r1581, rehearse
 from nybulah.emurig import Rig
 from nybulah.nibbler import DOS_TRACK, Nibbler
 from nybulah.sim import VIA1
@@ -191,3 +191,14 @@ def test_dos_reads_after_a_capture_closes(dos_roms, model, track):
             assert set(header_tracks(capture.bits())) == {track}
         assert rig.drives[8].read(DOS_TRACK, 1)[0] == track
         assert bytes(adapter.dos.read_sector(8, 18, 1)) == want[1].tobytes()
+
+
+@pytest.mark.parametrize("dev,model", [(8, "1571"), (9, "1581"), (10, "1541")])
+def test_idle_exit_to_dos_and_restart(dos_roms, dev, model, monkeypatch):
+    rig = Rig({dev: model}, roms=dos_roms)
+    adapter = rig.adapter()
+    adapter.dos.models[dev] = model
+    monkeypatch.setattr(adapter, "reset_bus", lambda: pytest.fail("unexpected reset"))
+    report = cli.main(["watchdog", "--dev", str(dev)], adapter)
+    assert report["after_idle"].startswith("00,")
+    assert report["after_quit"].startswith("00,")
