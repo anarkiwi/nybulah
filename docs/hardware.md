@@ -14,7 +14,7 @@ before moving on. Records stream as JSON lines to
 
 ## Flashing the ZoomFloppy firmware
 
-Use the [xumer build and recovery instructions](https://github.com/anarkiwi/xumer/blob/33c58dfe2577592380106eec977607639ef1228a/docs/build.md)
+Use the [xumer build and recovery instructions](https://github.com/anarkiwi/xumer/blob/53b727727f38d1d484c57941e8060647c47d688b/docs/build.md)
 at the Git revision pinned in pyproject.toml. Install its host package,
 Git and libusb 1.0. Run `xumer udev` to inspect the rule and
 `xumer udev --install` as root to install it. Keep the known-good
@@ -30,16 +30,18 @@ Keep the xumer JSONL and USB recordings, the manifest and the nybulah
 logs under `artifacts/`. Record both commit IDs, firmware build ID, drive
 ROMs, RAM expansions, disk IDs and results here.
 
-Build the minimal and full firmware from one xumer commit. With the drives
-disconnected, verify stages 0 and 1 including recovery. Connect the drives
-for stages 2 and 3. Use write-protected, known-readable DOS disks with a
+Build the minimal and full firmware from one xumer commit. Verify stages
+0 and 1 including recovery with IEC disconnected or all drives powered
+off. If IEC stays connected, use `--drives-off --no-reset` for stage 1
+and confirm the bus passes the unpowered check. Connect and power on the
+drives for stages 2 and 3. Use write-protected, known-readable DOS disks with a
 small PRG so that directory, file, sector and stream comparisons all run.
 Regenerate the drive programs from the nybulah build under test.
 
 ```sh
 nybulah drivecode --out artifacts/dc
-xumer verify --stage 2 --hex artifacts/firmware/full.hex --drives 8,9,10
-xumer verify --stage 3 --hex artifacts/firmware/full.hex --drives 8,9,10 --drive-code artifacts/dc
+xumer verify --stage 2 --hex artifacts/firmware/full.hex --drives 8,9,10 --planned-resets-only
+xumer verify --stage 3 --hex artifacts/firmware/full.hex --drives 8,9,10 --planned-resets-only --drive-code artifacts/dc
 nybulah hwcheck --devs 8 9 10 --fast --disk
 nybulah streamprobe --dev 8 --save artifacts/1571.npz
 nybulah syncprobe --dev 8 --save artifacts/sync.npz
