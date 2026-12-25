@@ -12,12 +12,12 @@ import json
 import os
 import pathlib
 import shutil
-import struct
 import time
 
 from tqdm import tqdm
 
 from vice_driver.binmon import CHECK_STORE, MEMSPACE_MAIN, BinmonError
+from vice_driver.display import parse_display_response, parse_palette_response
 from vice_driver.vice import Vice
 
 from nybulah.vice import DEFAULT_IMAGE, IMAGE_ENV
@@ -40,25 +40,11 @@ def screen_text(mon):
 
 
 def screenshot(mon, path):
-    """The VIC-II's visible frame as a binary PPM (binary monitor display/palette get)."""
-    body = mon.display_get()
-    head = struct.unpack_from("<I", body)[0]
-    width, _, x0, y0, inner_w, inner_h, bpp = struct.unpack_from("<6HB", body, 4)
-    size = struct.unpack_from("<I", body, 4 + head)[0]
-    pixels = body[8 + head : 8 + head + size]
-    if bpp != 8:
-        raise ValueError(f"display is {bpp} bpp, expected 8")
-    pal = mon.palette_get()
-    count, at, colours = struct.unpack_from("<H", pal)[0], 2, []
-    for _ in range(count):
-        colours.append(pal[at + 1 : at + 4])
-        at += 1 + pal[at]
-    rows = (
-        pixels[(y0 + y) * width + x0 : (y0 + y) * width + x0 + inner_w]
-        for y in range(inner_h)
-    )
-    rgb = b"".join(colours[i] for row in rows for i in row)
-    pathlib.Path(path).write_bytes(b"P6 %d %d 255\n" % (inner_w, inner_h) + rgb)
+    """The VIC-II's visible frame as a PNG (binary monitor display/palette get)."""
+    frame = parse_display_response(mon.display_get())
+    if frame.bits_per_pixel != 8:
+        raise ValueError(f"display is {frame.bits_per_pixel} bpp, expected 8")
+    frame.save_png(path, parse_palette_response(mon.palette_get()), crop_inner=True)
 
 
 def sample(vice):
@@ -187,7 +173,7 @@ def main():
         default=[],
         help="STEP:TEXT typed before that sample step (repeatable)",
     )
-    ap.add_argument("--screenshot", help="save the final frame as a PPM")
+    ap.add_argument("--screenshot", help="save the final frame as a PNG")
     ap.add_argument(
         "--dump-drive", help="save drive RAM at each step as PREFIX-NNN.bin"
     )

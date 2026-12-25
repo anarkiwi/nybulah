@@ -300,7 +300,7 @@ nybulah read --dev 8 --archive caps/ disk.g64
 python tools/density_scan.py --dev 8 --halftracks 72 74 --densities 2 --out scan/
 nybulah assemble disk.g64 caps/ 'scan/h7[24]-d2-*.npz'
 nybulah patch disk.g64 fixed.g64 --tracks-from ref.g64:36-38 --sectors-from ref.g64:18/6,20/0-2
-python tools/vice_boot.py fixed.g64 --video pal --screenshot boot.ppm
+python tools/vice_boot.py fixed.g64 --video pal --screenshot boot.png
 ```
 
 1. **Capture.** `read --archive caps/` keeps every capture of every track.
@@ -360,7 +360,7 @@ python tools/vice_boot.py fixed.g64 --video pal --screenshot boot.ppm
    G64 to a true-drive 1541 in VICE, types `LOAD"*",8,1` at READY and samples the C64 and drive PCs, VIC mode and text screen for
    `--steps` over `--seconds` of warp. `--video pal|ntsc` picks the
    machine, `--feed STEP:TEXT` types TEXT before a sample step (repeatable),
-   `--screenshot FILE` saves the last frame as a PPM, `--dump-drive PREFIX`
+   `--screenshot FILE` saves the last frame as a PNG, `--dump-drive PREFIX`
    saves drive RAM at each step, and `--trace N` logs the first N drive
    port writes (density, head step, drive PC).
 
