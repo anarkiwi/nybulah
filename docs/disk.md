@@ -358,7 +358,7 @@ python tools/vice_boot.py fixed.g64 --video pal --screenshot boot.png
 5. **Boot check.** `tools/vice_boot.py --workdir DIR IMAGE` (VICE from the
    `test-vice` image, `--vice-image`) copies IMAGE into DIR, attaches the
    G64 to a true-drive 1541 in VICE, types `LOAD"*",8,1` at READY and samples the C64 and drive PCs, VIC mode and text screen for
-   `--steps` over `--seconds` of warp. `--video pal|ntsc` picks the
+   `--steps` over `--seconds` of emulated time. `--video pal|ntsc` picks the
    machine, `--feed STEP:TEXT` types TEXT before a sample step (repeatable),
    `--screenshot FILE` saves the last frame as a PNG, `--dump-drive PREFIX`
    saves drive RAM at each step, and `--trace N` logs the first N drive

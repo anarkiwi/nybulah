@@ -24,7 +24,7 @@ from nybulah.nibbler import TrackError
 
 FIXTURE_ENV = "NYBULAH_VORPAL_G64"
 LONG_BYTES = 7757
-BOOT_SECONDS = 60.0
+BOOT_SECONDS = 600.0  # emulated: longer than reading a whole disk at KERNAL speed
 
 
 def long_track(seed):

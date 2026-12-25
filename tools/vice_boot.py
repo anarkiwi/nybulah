@@ -1,7 +1,7 @@
 """Boot a disk image in VICE with a true-drive 1541 and report where it ends up.
 
-Types the load command at READY, runs warp for --seconds, sampling the C64 and
-drive PCs, VIC mode and text screen. Usage:
+Types the load command at READY, runs --seconds of emulated time, sampling the C64
+and drive PCs, VIC mode and text screen. Usage:
 ``python tools/vice_boot.py --workdir DIR IMAGE`` (DIR: an existing directory Docker
 can bind, which receives a copy of IMAGE).
 """
@@ -12,17 +12,19 @@ import json
 import os
 import pathlib
 import shutil
-import time
 
 from tqdm import tqdm
 
-from vice_driver.binmon import CHECK_STORE, MEMSPACE_MAIN, BinmonError
+from vice_driver import C64_NTSC_HZ, C64_PAL_HZ, wait_for_store
+from vice_driver.binmon import CHECK_STORE, MEMSPACE_MAIN, BinmonTimeout
 from vice_driver.display import parse_display_response, parse_palette_response
 from vice_driver.vice import Vice
 
 from nybulah.vice import DEFAULT_IMAGE, IMAGE_ENV
 
 KEY_WAIT = 0xE5CD
+KEY_COUNT, KEY_BUFFER_SIZE = 0xC6, 0x289
+HZ = {"ntsc": C64_NTSC_HZ, "pal": C64_PAL_HZ}
 DRIVE8 = 1
 DRIVE_RAM = 0x800
 
@@ -73,8 +75,7 @@ def trace_port(vice, limit, timeout):
         for _ in tqdm(range(limit), desc="port", unit="wr"):
             try:
                 vice.mon.wait_for_checkpoint(cp, timeout)
-            except BinmonError:
-                vice.mon.ping()
+            except BinmonTimeout:
                 break
             port = vice.mon.mem_get(0x1C00, 0x1C00, memspace=DRIVE8)[0]
             if phase is not None:
@@ -89,6 +90,17 @@ def trace_port(vice, limit, timeout):
     return rows
 
 
+def type_command(mon, text):
+    """Type ``text`` at an input prompt, a keyboard buffer at a time, and run until
+    the KERNAL has read all of it."""
+    size = mon.mem_get(KEY_BUFFER_SIZE, KEY_BUFFER_SIZE)[0]
+    for at in range(0, len(text), size):
+        mon.keyboard_feed(text[at : at + size])
+        if not mon.mem_get(KEY_COUNT, KEY_COUNT)[0]:
+            raise RuntimeError("the keyboard buffer did not take the text")
+        wait_for_store(mon, KEY_COUNT, 0)
+
+
 def boot(
     path,
     workdir,
@@ -100,10 +112,12 @@ def boot(
     dump=None,
     shot=None,
     feeds=(),
+    hz=C64_NTSC_HZ,
     **container,
 ):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
-    """Samples taken while a copy of the disk image at ``path`` in ``workdir`` boots
-    on unit 8."""
+    """Samples taken every ``seconds / steps`` of emulated time (``hz`` CPU cycles a
+    second) while a copy of the disk image at ``path`` in ``workdir`` boots on unit 8.
+    """
     disk = pathlib.Path(workdir) / pathlib.Path(path).name
     shutil.copy(path, disk)
     try:
@@ -117,7 +131,7 @@ def boot(
                 regs = vice.registers(MEMSPACE_MAIN)
                 tail = vice.container.logs()[-1500:]
                 raise RuntimeError(f"no READY: PC {regs['PC']:#06x}\n{tail}")
-            vice.mon.keyboard_feed(command)
+            type_command(vice.mon, command)
             for clock, density, half, pc in (
                 trace_port(vice, trace, 60.0) if trace else []
             ):
@@ -136,9 +150,7 @@ def boot(
             for step in tqdm(range(steps), desc="boot", unit="step"):
                 if step in typed:
                     vice.mon.keyboard_feed(typed[step])
-                vice.mon.exit()
-                time.sleep(seconds / steps)
-                vice.mon.ping()
+                vice.mon.run_cycles(round(seconds / steps * hz))
                 rows.append(sample(vice))
                 if dump:
                     ram = vice.mon.mem_get(0, DRIVE_RAM - 1, memspace=DRIVE8)
@@ -162,7 +174,7 @@ def main():
         default=os.environ.get(IMAGE_ENV, DEFAULT_IMAGE),
         help="the VICE image (the Dockerfile's test-vice stage)",
     )
-    ap.add_argument("--seconds", type=float, default=60.0, help="wall time, warp")
+    ap.add_argument("--seconds", type=float, default=60.0, help="emulated time")
     ap.add_argument("--steps", type=int, default=12)
     ap.add_argument("--trace", type=int, default=0, help="drive port writes to log")
     ap.add_argument("--video", choices=("ntsc", "pal"), default="ntsc")
@@ -190,6 +202,7 @@ def main():
         args.dump_drive,
         args.screenshot,
         [(int(f.split(":", 1)[0]), f.split(":", 1)[1]) for f in args.feed],
+        HZ[args.video],
         image=args.vice_image,
     )
     for row in rows:
