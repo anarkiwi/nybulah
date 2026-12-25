@@ -13,7 +13,7 @@ import sys
 import numpy as np
 from vagrant_moses.images import d81, mfm
 from vice_driver import history as vh
-from vice_driver.binmon import CHECK_STORE, BinmonError
+from vice_driver.binmon import CHECK_STORE, BinmonError, BinmonTimeout
 from vice_driver.vice import Vice, memspace
 
 from . import r1581, vice
@@ -380,8 +380,7 @@ def _head(bench, count):
         for _ in range(count):
             try:
                 mon.wait_for_checkpoint(cp, bench.mon.call_timeout)
-            except BinmonError:
-                mon.ping()
+            except BinmonTimeout:
                 break
             parts.append(bench.mon.history())
     finally:
