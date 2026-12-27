@@ -187,3 +187,13 @@ jobs:
           tests/test_vice.py tests/test_vice_protocol.py
           --cov=nybulah.vice --cov=nybulah.vicebench --cov-report=term-missing
           --cov-fail-under=85
+
+  ci:
+    if: always()
+    needs: [test, rehearsal, vice]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
