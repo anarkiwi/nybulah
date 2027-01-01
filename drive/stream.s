@@ -58,6 +58,7 @@
 ;        at 4 (after ee, sx) all 2 earlier.
 
         .setcpu "6502"
+        .include "cbm1571.inc"
 
 ; A branch whose cycle count is part of a timing table: no page crossing.
 .macro BR op, target
@@ -65,21 +66,18 @@
         .assert >* = >(target), error, "timed branch crosses a page"
 .endmacro
 
-CIA_SDR  = $400C
-CIA_ICR  = $400D
-CIA_CRA  = $400E
-IEC      = $1800
-T1CL     = $1804
-IFR1     = $180D
-VIA1PA_NH = $180F
-CLK_IN   = $04
-CLK_OUT  = $08
-IRQ_T1   = $40
-PA_FSDIR = $02
-PA_2MHZ  = $20
-CRA_START = $01
-CRA_SPOUT = $40
-ICR_SP   = $08
+IEC      = VIA1_PB
+T1CL     = VIA1_T1CL
+IFR1     = VIA1_IFR
+VIA1PA_NH = VIA1_PANH
+CLK_IN   = VIA1_PB_CLK_IN
+CLK_OUT  = VIA1_PB_CLK_OUT
+IRQ_T1   = VIA1_IFR_T1
+PA_FSDIR = VIA1_PA_FSDIR
+PA_2MHZ  = VIA1_PA_2MHZ
+CRA_START = CIA_CRA_START
+CRA_SPOUT = CIA_CRA_SPOUT
+ICR_SP   = CIA_ICR_SP
 
 M_SSTART = $01
 M_SCONT  = $02
@@ -96,12 +94,12 @@ ST_NOGO  = $11
 SR_PERIOD = 40
 SYNC_POLLS = 3                  ; SYNC polls per run, 11 cycles apart
 
-VIA2PB   = $1C00
-VIA2PA   = $1C01
-PCR2     = $1C0C
-T2CL     = $1808
-WD       = $2000
-WD_INDEX = $02
+VIA2PB   = VIA2_PB
+VIA2PA   = VIA2_PA
+PCR2     = VIA2_PCR
+T2CL     = VIA1_T2CL
+WD       = WD_STATUS
+WD_INDEX = WD_ST_INDEX
 PCR_SOE_MASK = $F1
 PCR_SOE_OFF  = $0C
 PCR_READ_SOE = $EE

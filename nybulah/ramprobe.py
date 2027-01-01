@@ -10,18 +10,19 @@ import json
 import sys
 
 import numpy as np
+from retrochipmap import cbm1571, cbm1581
 from tqdm import tqdm
 from xumer.adapter import Adapter
 
 from . import tool
 from .spans import runs
 
-BASE_RAM = 0x0800
-
+BASE_RAM = cbm1571.RAM_END
+EXPANSION_1571 = 0x6000
 
 # 1581 (service manual memory map): RAM ends at $1FFF, nothing from $2000 to the CIA
 # ($4000-$5FFF) and the WD177x ($6000-$7FFF); its free RAM is the DOS track cache.
-RAM_1581 = 0x2000
+RAM_1581 = cbm1581.RAM_END
 CACHE_1581 = (0x0C00, 0x2000)
 
 
@@ -31,9 +32,9 @@ def io_mask(model):
     if model == "1541":
         return (a < 0x8000) & (a & 0x1800 != 0)
     if model == "1571":
-        return (a >= BASE_RAM) & (a < 0x6000)
+        return (a >= BASE_RAM) & (a < EXPANSION_1571)
     if model == "1581":
-        return (a >= RAM_1581) & (a < 0x8000)
+        return (a >= RAM_1581) & (a < cbm1581.ROM_BASE)
     raise ValueError(f"unknown model {model}")
 
 
@@ -142,7 +143,9 @@ def expansion_base(result, size):
 def read_ram(cbm, dev, addr, size):
     """Permit M-R in a 1571 expansion only inside its decoded range."""
     expansion = (
-        0x6000 <= addr and addr + size <= 0x8000 and identify_model(cbm, dev) == "1571"
+        EXPANSION_1571 <= addr
+        and addr + size <= cbm1571.ROM_BASE
+        and identify_model(cbm, dev) == "1571"
     )
     return cbm.dos.read_memory(dev, addr, size, allow_io=expansion)
 

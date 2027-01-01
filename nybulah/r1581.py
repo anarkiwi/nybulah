@@ -9,6 +9,7 @@ import math
 import time
 
 import numpy as np
+from retrochipmap import cbm1581
 from tqdm import tqdm
 from xumer.errors import XumerError
 from vagrant_moses.images import mfm
@@ -20,7 +21,7 @@ from .link import WATCHDOG_IDLE_S, WATCHDOG_S, HandshakeTimeout
 from .monitor import open_session as Monitor, drivecode
 
 CODE_BASE, CODE2, SPLIT = 0x0300, 0x0782, 0x0200
-CIA_PA = 0x4000
+CIA_PA = cbm1581.CIA_PRA
 MFM_CODE, STREAM_CODE = "mfm_1581", "mfmstream_1581"
 EDGE_CODE, POLL_CODE = "ipprobe_1581", "rtpoll_1581"
 TAGS = {MFM_CODE: b"NYMF", STREAM_CODE: b"NYMS", EDGE_CODE: b"NYIP", POLL_CODE: b"NYRP"}

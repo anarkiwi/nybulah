@@ -7,6 +7,7 @@ of ones in ``value``.
 """
 
 import numpy as np
+from retrochipmap import cbm1581
 from vagrant_moses.drive import MARK, Disk, MfmDisk, MfmTrack
 from vagrant_moses.drive import Track, log_bytes, true_syncs
 from vagrant_moses.images import disks, mfm
@@ -31,7 +32,7 @@ __all__ = [
 ]
 
 HT_MAX = 84
-WD = 0x6000
+WD = cbm1581.WD_BASE
 
 
 def media(tracks=None, **kw):

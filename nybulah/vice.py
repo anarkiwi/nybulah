@@ -7,6 +7,7 @@ emulated C128 as the stream adapter, on a :class:`vice_driver.vice.Vice`.
 import struct
 
 import numpy as np
+from retrochipmap import cbm1581
 from xumer import stream as framing
 from vice_driver.binmon import MEMSPACE_MAIN, BinmonError
 from vice_driver.history import HISTORY_MAX
@@ -22,7 +23,7 @@ FLAG_I = 0x04
 STACK = 0x0100
 IRQ_VECTOR = 0xFFFE
 PARK = 0x0500  # the monitor's own load address: free while it is not loaded
-CIA1581 = 0x4000
+CIA1581 = cbm1581.CIA_BASE
 # drive/monitor.s ciasave: timer A latch 1 continuous, timer B counting its underflows
 CIA1581_SETUP = (
     (0x0E, 0x10),

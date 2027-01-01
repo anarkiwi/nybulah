@@ -2,6 +2,7 @@
 
 import struct
 
+from retrochipmap import cbm1571
 from xumer.monitor import block_check
 from xumer.errors import XumerError
 
@@ -13,8 +14,8 @@ XB_TAG = b"NYXB"
 SRQ_TAG = b"NYSR"
 XB_CHUNK = 0x2000
 XB_BURST = 64
-VIA1PA = 0x1801
-PA_2MHZ = 0x20
+VIA1PA = cbm1571.VIA1_PA
+PA_2MHZ = cbm1571.VIA1_PA_2MHZ
 CLOCK_CODE = {
     True: bytes([0xA9, PA_2MHZ, 0x0D]) + struct.pack("<H", VIA1PA),
     False: bytes([0xA9, 0xFF ^ PA_2MHZ, 0x2D]) + struct.pack("<H", VIA1PA),

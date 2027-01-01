@@ -22,26 +22,19 @@
 
         .export start
 
-DATA_OUT = $02
-CLK_IN   = $04
-CLK_OUT  = $08
-ATNA     = $10
-
 .ifdef M1581
-IEC     = $4001
-CIA_TALO = $4004
-CIA_TAHI = $4005
-CIA_TBLO = $4006
-CIA_TBHI = $4007
-CIA_ICR  = $400D
-CIA_CRA  = $400E
-CIA_CRB  = $400F
-CRA_START = $01
-CRX_LOAD = $10
-CRB_TA   = $40                  ; CRB bits 6-5 = 10: count timer A underflows
-ICR_SET  = $80
-ICR_TB   = $02
-FSDIR    = $20
+        .include "cbm1581.inc"
+DATA_OUT = CIA_PRB_DATA_OUT
+CLK_IN   = CIA_PRB_CLK_IN
+CLK_OUT  = CIA_PRB_CLK_OUT
+ATNA     = CIA_PRB_ATNA
+IEC      = CIA_PRB
+CRA_START = CIA_CRA_START
+CRX_LOAD = CIA_CRA_LOAD
+CRB_TA   = CIA_CRB_TA           ; CRB bits 6-5 = 10: count timer A underflows
+ICR_SET  = CIA_ICR_SET
+ICR_TB   = CIA_ICR_TB
+FSDIR    = CIA_PRB_FSDIR
 CLOCK_HZ = 2000000
 TB_PERIOD = 2 * $10000          ; timer A latch 1: an underflow every 2 cycles
 WD_MS    = 1000
@@ -49,18 +42,23 @@ WD_TICKS = (CLOCK_HZ / 1000 * WD_MS + TB_PERIOD - 1) / TB_PERIOD
 WD_IDLE_MS = 10000
 WD_IDLE_TICKS = CLOCK_HZ / 1000 * WD_IDLE_MS / TB_PERIOD
 .else
-IEC     = $1800
-VIA1PA  = $1801
-T1CL    = $1804
-T1CH    = $1805
-T1LL    = $1806
-T1LH    = $1807
-ACR     = $180B
-IFR     = $180D
-IER     = $180E
+        .include "cbm1571.inc"
+DATA_OUT = VIA1_PB_DATA_OUT
+CLK_IN   = VIA1_PB_CLK_IN
+CLK_OUT  = VIA1_PB_CLK_OUT
+ATNA     = VIA1_PB_ATNA
+IEC      = VIA1_PB
+VIA1PA   = VIA1_PA
+T1CL     = VIA1_T1CL
+T1CH     = VIA1_T1CH
+T1LL     = VIA1_T1LL
+T1LH     = VIA1_T1LH
+ACR      = VIA1_ACR
+IFR      = VIA1_IFR
+IER      = VIA1_IER
 
-ACR_T1_FREERUN = $40
-IRQ_T1   = $40
+ACR_T1_FREERUN = VIA1_ACR_T1_FREERUN
+IRQ_T1   = VIA1_IFR_T1
 LSNADR   = $77                  ; DOS's listen and talk addresses: a session's
 TLKADR   = $78                  ; zero page covers them
 ATNPND   = $7C                  ; DOS's ATN pending flag, set by its CA1 handler

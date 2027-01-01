@@ -33,10 +33,10 @@
 ; instruction between two samples touches V (adc, sbc, bit and plp would)
 ; and every count is followed by a data port read. The two syncs a tail separates are
 ; a byte or more apart: a sync starting within the record store of the
-; previous one is not seen. The index is polled every eighth byte, at most
-; 0.4 ms apart.
+; previous one is not seen. The index is polled every eighth byte.
 
         .setcpu "6502"
+        .include "cbm1571.inc"
 
 ; A branch whose cycle count is part of a timing table: no page crossing.
 .macro BR op, target
@@ -44,15 +44,15 @@
         .assert >* = >(target), error, "timed branch crosses a page"
 .endmacro
 
-VIA1PA   = $1801
-T2CL     = $1808
-T2CH     = $1809
-VIA2PB   = $1C00
-VIA2PA   = $1C01
-PCR2     = $1C0C
-WD       = $2000
-WD_INDEX = $02
-PA_2MHZ  = $20
+VIA1PA   = VIA1_PA
+T2CL     = VIA1_T2CL
+T2CH     = VIA1_T2CH
+VIA2PB   = VIA2_PB
+VIA2PA   = VIA2_PA
+PCR2     = VIA2_PCR
+WD       = WD_STATUS
+WD_INDEX = WD_ST_INDEX
+PA_2MHZ  = VIA1_PA_2MHZ
 PCR_SOE_MASK = $F1
 PCR_SOE_OFF  = $0C
 PCR_READ_SOE = $EE
