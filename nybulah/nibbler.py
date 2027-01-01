@@ -538,8 +538,7 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         tail = code[CODE_SIZE:]
         if overlay == self._track_code:
             at = self.buffer + NPAGES * 256
-            self.mon.write(at, tail)
-            if bytes(self.mon.read(at, len(tail))) != tail:
+            if not tss.put(self.mon, at, tail):
                 raise TrackError(f"no expansion RAM at ${at:04X} for the track code")
         elif tail:
             self.mon.write(STREAM_ZP, tail)
@@ -890,6 +889,8 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         """
         if self.model != "1571":
             raise TrackError("the sync sensor needs a 1571")
+        if not tss.records_in_ram(self.mon):
+            raise TrackError("the sync sensor needs expansion RAM at $6000-$7FFF")
         density = self.seek(halftrack, density, side)
         self._load(TSS_CODE)
         self._sensing = False
@@ -906,8 +907,6 @@ class Nibbler:  # pylint: disable=too-many-instance-attributes
         ri, rpg = mon.read(tss.ZP + tss.PARAMS["ri"], 2)
         size = (rpg - tss.REC_PAGE) * 256 + ri
         raw = bytes(mon.read(tss.REC_PAGE << 8, size)) if size else b""
-        if not tss.records_in_ram(mon):
-            raise TrackError("the sync sensor needs expansion RAM at $6000-$7FFF")
         return tss.Sensed(np.frombuffer(raw, np.uint8), status, density)
 
     def _pass(self, kind, mode, anchor=b""):

@@ -995,9 +995,13 @@ Blocks that decode to I/O are never written:
   `$1C00`, open bus and their mirrors).
 - 1571: `$0800-$5FFF` (VIAs, WD1770 `$2000-$3FFF`, CIA `$4000-$5FFF`, and the
   undocumented decode below `$1800`).
-
 - 1581: nothing is probed; its free run is the DOS track cache `$0C00-$1FFF`,
   after which hwcheck runs DOS job `$82` (`dos_cache` step).
+
+A 1571 without expansion RAM decodes its CIA at `$6000-$7FFF` too. Probes there
+are two bytes at an offset divisible by 16, so they reach only the CIA's port
+registers, whose pins the drive does not use. A longer write would change the
+serial port that SRQ transfers use.
 
 Each probe writes a two-byte marker that never equals open-bus reads, then
 restores every byte it changed, including base RAM reached through mirrors.

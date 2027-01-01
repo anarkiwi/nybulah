@@ -393,7 +393,8 @@ def test_streaming_drive_writes_and_captures_through_the_track_code():
     streams again; the probe sync written to an empty track is found."""
     _, drive, nib = rig(media(), halftrack=2, timeout_us=RAM_PASS_US)
     nib.halftrack = 2
-    assert disk.revolution_cells(nib, 2) == round(bits_per_revolution(0))
+    # where in a cell the write starts decides whether its splice adds one
+    assert abs(disk.revolution_cells(nib, 2) - bits_per_revolution(0)) <= 1
     assert nib.stream(2).stream_status == {"adapter": "done", "drive": "done"}
     assert drive.bumps == drive.inner_stops == 0
 
