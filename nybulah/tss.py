@@ -38,15 +38,26 @@ TAIL_BLIND = 61 + 168 + 17
 FALL = 8  # bytes a placement may fall between syncs (the counts are exact)
 
 
+def is_ram(mon, addr):
+    """Whether two bytes written at addr, a page's start, read back. A 1571 without
+    expansion RAM has its CIA there: they reach only its unused port registers, where
+    a longer write would reprogram the serial port the monitor talks through."""
+    probe = bytes([0x55, 0xAA])
+    mon.write(addr, probe)
+    return bytes(mon.read(addr, len(probe))) == probe
+
+
+def put(mon, addr, data):
+    """Write data at addr, a page's start, where that is RAM; whether it reads back."""
+    if not is_ram(mon, addr):
+        return False
+    mon.write(addr, data)
+    return bytes(mon.read(addr, len(data))) == data
+
+
 def records_in_ram(mon):
-    """Whether the first and last record pages read back what is written there;
-    run after a pass, which a probe before it would shift."""
-    for page in (REC_PAGE, REC_END_PAGE - 1):
-        probe = bytes([page, ~page & 0xFF, 0x55, 0xAA])
-        mon.write(page << 8, probe)
-        if bytes(mon.read(page << 8, len(probe))) != probe:
-            return False
-    return True
+    """Whether the first and last record pages are RAM."""
+    return all(is_ram(mon, page << 8) for page in (REC_PAGE, REC_END_PAGE - 1))
 
 
 def t2_value(lo, hi, delay):
