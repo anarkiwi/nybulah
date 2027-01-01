@@ -26,29 +26,25 @@
         .setcpu "6502"
 
 .ifdef M1581
-IEC      = $4001                ; 8520 port B: PB2 CLK in, PB3 CLK out, PB5 drivers, PB7 ATN in
-FSPORT   = $4001
-FSDIR    = $20
+        .include "cbm1581.inc"
+IEC      = CIA_PRB              ; 8520 port B: PB2 CLK in, PB3 CLK out, PB5 drivers, PB7 ATN in
+FSPORT   = CIA_PRB
+FSDIR    = CIA_PRB_FSDIR
 CLK_IDLE = FSDIR                ; port value with CLK released
 LOG      = $0C00                ; the DOS track cache
 .else
-IEC      = $1800                ; VIA1 port B: PB2 CLK in, PB3 CLK out, PB7 ATN in
-FSPORT   = $180F                ; VIA1 port A without handshake: PA1 drivers
-FSDIR    = $02
+        .include "cbm1571.inc"
+IEC      = VIA1_PB              ; VIA1 port B: PB2 CLK in, PB3 CLK out, PB7 ATN in
+FSPORT   = VIA1_PANH            ; VIA1 port A without handshake: PA1 drivers
+FSDIR    = VIA1_PA_FSDIR
 CLK_IDLE = 0
 LOG      = $6000                ; expansion RAM
 .endif
 CLK_IN   = $04
 CLK_OUT  = $08
-CIA_TALO = $4004
-CIA_TBLO = $4006
-CIA_TBHI = $4007
-CIA_SDR  = $400C
-CIA_ICR  = $400D
-CIA_CRA  = $400E
-CRA_START = $01
-CRA_SPOUT = $40
-ICR_SP   = $08
+CRA_START = CIA_CRA_START
+CRA_SPOUT = CIA_CRA_SPOUT
+ICR_SP   = CIA_ICR_SP
 M_START  = $04
 M_END    = $40
 M_END_ATN = $48

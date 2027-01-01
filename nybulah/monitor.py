@@ -4,6 +4,7 @@ import contextlib
 import struct
 import time
 
+from retrochipmap import cbm1571
 from xumer.adapter import Adapter
 from xumer.constants import Caps
 from xumer.errors import XumerError
@@ -25,7 +26,7 @@ from .link import (
 )
 from .ramprobe import identify_model
 
-VIA1_ORA = 0x180F
+VIA1_ORA = cbm1571.VIA1_PANH
 
 __all__ = [
     "BASE",

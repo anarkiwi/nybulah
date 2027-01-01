@@ -38,9 +38,9 @@
 ; (wdtest.inc).
 ;
 ; Read passes (kind):
-;   0 BITS  the byte stored per byte ready
-;   1 TB    T2 low byte stored per byte ready
-;   2 TS    per SYNC: TC, TH = bytes counted before it, TD = X after the
+;   BITS (0) the byte stored per byte ready
+;   TB (1)   T2 low byte stored per byte ready
+;   TS (2)   per SYNC: TC, TH = bytes counted before it, TD = X after the
 ;           release wait; a wait that wraps X stores an entry with TD = 0
 ;           and the same count, so a sync spans its run of entries
 ; Start modes: 0 now, 1 from within a sync (the pass's first byte follows
@@ -84,6 +84,7 @@
 ; after the read that saw SYNC.
 
         .setcpu "6502"
+        .include "cbm1571.inc"
 
 .ifndef SEEK
 SEEK = 0
@@ -102,29 +103,29 @@ TC       = BUFPG * 256
 TH       = TC + 256
 TD       = TC + 512
 
-T2CL     = $1808
-T2CH     = $1809
-VIA1PA   = $1801
-VIA2PB   = $1C00
-VIA2PA   = $1C01
-VIA2DDRA = $1C03
-PCR2     = $1C0C
-WD       = $2000
-WD_TRK   = $2001
-WD_DAT   = $2003
+T2CL     = VIA1_T2CL
+T2CH     = VIA1_T2CH
+VIA1PA   = VIA1_PA
+VIA2PB   = VIA2_PB
+VIA2PA   = VIA2_PA
+VIA2DDRA = VIA2_DDRA
+PCR2     = VIA2_PCR
+WD       = WD_STATUS
+WD_TRK   = WD_TRACK
+WD_DAT   = WD_DATA
 
-PB_STEP  = $03
+PB_STEP  = VIA2_PB_STEP
 PB_KEEP  = $93                  ; phase, write enable, SYNC
-PB_WE    = $10
-PA_SIDE  = $04
+PB_WE    = VIA2_PB_WPRT
+PA_SIDE  = VIA1_PA_SIDE
 PCR_SOE_MASK = $F1
 PCR_SOE_OFF  = $0C
 PCR_READ_SOE = $EE              ; CB2 high (read), CA2 high (SOE)
 PCR_WRITE_MASK = $11
 PCR_WRITE_SOE = $CE             ; CB2 low (write), CA2 high (SOE)
-WD_FORCE_INT = $D0
+WD_FORCE_INT = WD_CMD_FORCE_INTERRUPT
 WD_SEEK  = $18                  ; h = 1 (no spin-up wait), no verify (DOS diskin)
-WD_INDEX = $02
+WD_INDEX = WD_ST_INDEX
 
 ST_NOSYNC   = $01               ; no matching sync before the start timeout
 ST_NOINDEX  = $02               ; no index pulse, or a 1541

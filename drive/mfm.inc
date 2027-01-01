@@ -13,43 +13,39 @@
 ; places its own (mfmmacro.src WDTEST).
 
         .setcpu "6502"
+        .include "cbm1581.inc"
 
-CIA_PA   = $4000
-CIA_PB   = $4001
-CIA_TBLO = $4006
-CIA_TBHI = $4007
-CIA_SDR  = $400C
-CIA_ICR  = $400D
-CIA_CRA  = $400E
-WDCMD    = $6000
-WDSTAT   = $6000
-WDTRK    = $6001
-WDSEC    = $6002
-WDDAT    = $6003
+CIA_PA   = CIA_PRA
+CIA_PB   = CIA_PRB
+WDCMD    = WD_STATUS
+WDSTAT   = WD_STATUS
+WDTRK    = WD_TRACK
+WDSEC    = WD_SECTOR
+WDDAT    = WD_DATA
 
-PA_SIDE  = $01
-PA_MOTOR = $04
-PA_LED   = $40
-PB_DATA_IN = $01
-PB_DATA  = $02
-PB_CLK   = $08
-PB_FSDIR = $20
+PA_SIDE  = CIA_PRA_SIDE
+PA_MOTOR = CIA_PRA_MOTOR
+PA_LED   = CIA_PRA_LED
+PB_DATA_IN = CIA_PRB_DATA_IN
+PB_DATA  = CIA_PRB_DATA_OUT
+PB_CLK   = CIA_PRB_CLK_OUT
+PB_FSDIR = CIA_PRB_FSDIR
 PB_ATN   = $80
-ICR_TB   = $02
-ICR_SP   = $08
-CRA_START = $01
-CRA_SPOUT = $40
+ICR_TB   = CIA_ICR_TB
+ICR_SP   = CIA_ICR_SP
+CRA_START = CIA_CRA_START
+CRA_SPOUT = CIA_CRA_SPOUT
 
 ; WD177x status (datasheet status register summary).
-ST_BUSY  = $01
-ST_DRQ   = $02                  ; type II/III
-ST_IP    = $02                  ; type I
-ST_T0    = $04                  ; type I
-ST_LD    = $04                  ; type II/III
-ST_CRC   = $08
-ST_RNF   = $10
-ST_RT    = $20
-ST_WP    = $40
+ST_BUSY  = WD_ST_BUSY
+ST_DRQ   = WD_ST_DRQ            ; type II/III
+ST_IP    = WD_ST_INDEX          ; type I
+ST_T0    = WD_ST_TRACK0         ; type I
+ST_LD    = WD_ST_LOST           ; type II/III
+ST_CRC   = WD_ST_CRC
+ST_RNF   = WD_ST_RNF
+ST_RT    = WD_ST_SPINUP
+ST_WP    = WD_ST_PROTECTED
 
 ; Programmed I/O delays (datasheet status register table, MFM column: the
 ; 1581 grounds DDEN, schematic sheet 2) in CPU cycles: Y1's 16 MHz through

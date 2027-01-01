@@ -8,11 +8,12 @@
 ; range the host saves).
 
         .setcpu "6502"
+        .include "cbm1571.inc"
 
-VIA1PA_NH = $180F               ; VIA1 port A without the CA1 (ATN) handshake
-VIA2PB   = $1C00
-PA_TRK00 = $01
-PB_STEP  = $03
+VIA1PA_NH = VIA1_PANH           ; VIA1 port A without the CA1 (ATN) handshake
+VIA2PB   = VIA2_PB
+PA_TRK00 = VIA1_PA_TRACK0
+PB_STEP  = VIA2_PB_STEP
 SN_TRK00 = $04
 SN_PAIRS = 99
 tmp      = $80

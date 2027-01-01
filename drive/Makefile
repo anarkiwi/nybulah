@@ -15,6 +15,8 @@ BINS := $(MONITORS) \
 
 all: $(BINS)
 
+$(BINS): cbm1571.inc cbm1581.inc
+
 $(OUT)/monitor_s4.bin: MONITOR_FLAGS = -D M1571=1
 $(OUT)/monitor_s4_1581.bin: MONITOR_FLAGS = -D M1581=1
 $(OUT)/monitor_xb.bin: proto_xb.inc

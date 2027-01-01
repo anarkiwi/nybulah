@@ -29,19 +29,14 @@
 ; mod 256, cleared per command (fastx.xsum).
 
 .ifndef M1581
-CIA_TALO = $4004
-CIA_TAHI = $4005
-CIA_ICR  = $400D
-CIA_CRA  = $400E
-VIA1_ORA = $180F                ; port A, no handshake
-PA_FSDIR = $02
-PA_2MHZ  = $20
-CRA_START = $01
+VIA1_ORA = VIA1_PANH            ; port A, no handshake
+PA_FSDIR = VIA1_PA_FSDIR
+PA_2MHZ  = VIA1_PA_2MHZ
+CRA_START = CIA_CRA_START
 .endif
-CIA_SDR  = $400C
-CRA_LOAD = $10
-CRA_SPOUT = $40
-ICR_SP   = $08
+CRA_LOAD = CIA_CRA_LOAD
+CRA_SPOUT = CIA_CRA_SPOUT
+ICR_SP   = CIA_ICR_SP
 SR_LATCH = 1                    ; phi2/4, the 6526's fastest shift clock
 SR_PERIOD = 40                  ; send: cycles from one SDR write to the next
 SBURST   = 51                   ; sburst .. end of its loop

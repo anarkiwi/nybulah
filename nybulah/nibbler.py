@@ -7,6 +7,7 @@ import math
 import time
 
 import numpy as np
+from retrochipmap import cbm1571
 from tqdm import tqdm
 from vagrant_moses.images.capture import hidden_syncs, capture_bits, trailing_ones
 from vagrant_moses.images.gcr import (
@@ -45,7 +46,7 @@ CAPTURE_VERSION = 2
 STREAM_VERSION = 5
 WD_INDEX = 0x02
 
-VIA1PA, T2CL, ACR1 = 0x1801, 0x1808, 0x180B
+VIA1PA, T2CL, ACR1 = cbm1571.VIA1_PA, cbm1571.VIA1_T2CL, cbm1571.VIA1_ACR
 DOS_TRACK = 0x22
 SENSE_CODE, SN_TRK00 = "sense_1571", 0x04
 SEEK_CODE, STREAM_CODE, TSS_CODE = "seek_1571", "stream_1571", "tss_1571"
@@ -56,7 +57,7 @@ STREAM_HZ = 2_000_000
 T1_PERIOD = 62_500  # monitor.s WD_PERIOD: VIA1 T1 cycles per tick
 RPM_MIN = passes.RPM_MIN
 SR_PERIOD = 40  # drive/stream.s: cycles between shift register writes
-VIA2PB, PCR2 = 0x1C00, 0x1C0C
+VIA2PB, PCR2 = cbm1571.VIA2_PB, cbm1571.VIA2_PCR
 PA_SIDE, PA_2MHZ, ACR_T2_PULSE = 0x04, 0x20, 0x20
 PCR_SOE_MASK, PCR_SOE_OFF = 0xF1, 0x0C
 PB_MOTOR_LED, PB_PHASE, PB_DENSITY = 0x0C, 0x03, 0x60

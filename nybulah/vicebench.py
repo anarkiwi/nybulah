@@ -11,6 +11,7 @@ import pathlib
 import sys
 
 import numpy as np
+from retrochipmap import cbm1581
 from vagrant_moses.images import d81, mfm
 from vice_driver import history as vh
 from vice_driver.binmon import CHECK_STORE, BinmonError, BinmonTimeout
@@ -24,10 +25,10 @@ from .monitor import drivecode
 UNIT = 9
 SPACE = memspace(UNIT)
 IO_1581 = {
-    **{0x4000 + i: n for i, n in enumerate("PRA PRB DDRA DDRB".split())},
-    **{0x4004 + i: n for i, n in enumerate("TALO TAHI TBLO TBHI".split())},
-    **{0x400C + i: n for i, n in enumerate("SDR ICR CRA CRB".split())},
-    **{0x6000 + i: n for i, n in enumerate("WDCMD WDTRK WDSEC WDDAT".split())},
+    **{cbm1581.CIA_PRA + i: n for i, n in enumerate("PRA PRB DDRA DDRB".split())},
+    **{cbm1581.CIA_TALO + i: n for i, n in enumerate("TALO TAHI TBLO TBHI".split())},
+    **{cbm1581.CIA_SDR + i: n for i, n in enumerate("SDR ICR CRA CRB".split())},
+    **{cbm1581.WD_BASE + i: n for i, n in enumerate("WDCMD WDTRK WDSEC WDDAT".split())},
 }
 STREAM_ENTRY = r1581.CODE_BASE
 STREAM_TAG = b"NYMS"
@@ -73,7 +74,8 @@ def io_trace(history, regs=None):
     ]
 
 
-WD_STATUS, WD_DATA, IO_SDR = 0x6000, 0x6003, 0x400C
+WD_STATUS, WD_DATA = cbm1581.WD_STATUS, cbm1581.WD_DATA
+IO_SDR = cbm1581.CIA_SDR
 
 
 def wd_commands(history):

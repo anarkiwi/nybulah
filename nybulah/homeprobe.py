@@ -8,6 +8,7 @@ The dry run reads the sensor, position and homing plan; --step homes within --ma
 import json
 import sys
 
+from retrochipmap import cbm1571
 from tqdm import tqdm
 
 from . import disk1581, r1581, tool
@@ -16,7 +17,7 @@ from .nibbler import HOME_HALFTRACK, MAX_HALFTRACK, SENSOR_EDGE, SENSOR_WALK
 from .nibbler import Nibbler
 from .ramprobe import identify_model
 
-VIA1PA_NH, PA_TRK00 = 0x180F, 0x01
+VIA1PA_NH, PA_TRK00 = cbm1571.VIA1_PANH, cbm1571.VIA1_PA_TRACK0
 RAW_READS = 16
 
 

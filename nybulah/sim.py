@@ -8,6 +8,7 @@ initialisation leaves them, so drive code starts as it would after an M-E.
 import math
 
 import numpy as np
+from retrochipmap import cbm1541, cbm1571, cbm1581
 from vagrant_moses.drive import RETURN_TRAP, Disk, Drive, Drives, MfmDisk
 
 from xumer.errors import XumerError
@@ -15,7 +16,10 @@ from xumer.errors import XumerError
 from .iec import IEC_ATN, IEC_CLOCK, IEC_DATA, IEC_SRQ
 
 MODELS = ("1541", "1571", "1581")
-ROM_SIZE = {"1541": 0x4000, "1571": 0x8000, "1581": 0x8000}
+ROM_SIZE = {
+    model: chips.ROM_END - chips.ROM_BASE
+    for model, chips in zip(MODELS, (cbm1541, cbm1571, cbm1581))
+}
 EXPANSION = {"1541": ((0x8000, 0xA000),), "1571": ((0x6000, 0x8000),), "1581": ()}
 IEC_ALL = IEC_ATN | IEC_CLOCK | IEC_DATA | IEC_SRQ
 # DOS's LSNADR and TLKADR, compared with each ATN command byte (1541/1571 $E8A9)
@@ -23,13 +27,14 @@ LSNADR, TLKADR, LISTEN, TALK = 0x77, 0x78, 0x20, 0x40
 DOS_TRACK = 0x22
 HALFTRACK = 36
 PHASE_OFFSET = 2
-VIA1, VIA2, CIA_1581 = 0x1800, 0x1C00, 0x4000
-PA_FSDIR, PA_SIDE, PA_2MHZ = 0x02, 0x04, 0x20
+VIA1, VIA2, CIA_1581 = cbm1571.VIA1_BASE, cbm1571.VIA2_BASE, cbm1581.CIA_BASE
+PA_FSDIR, PA_SIDE = cbm1571.VIA1_PA_FSDIR, cbm1571.VIA1_PA_SIDE
+PA_2MHZ = cbm1571.VIA1_PA_2MHZ
 FLAG_I = 0x04
 # VIA1 port B, the 1571's port A and VIA2 as DOS leaves them, the bus released
 DOS_VIA1 = {2: 0x1A, 0: 0x00}
 DOS_VIA1_1571 = {3: PA_FSDIR | PA_SIDE | PA_2MHZ, 1: 0x00}
-DOS_DDRB2, DOS_PCR2, DENSITY = 0x6F, 0xEE, 0x60
+DOS_DDRB2, DOS_PCR2, DENSITY = 0x6F, 0xEE, cbm1571.VIA2_PB_DENSITY
 # 1581 iodef.src ports, dskint.src TA/CRA/ICR, msub.src resetim TB latch and CRB
 DOS_CIA = {0: 0xFE, 1: 0xD5, 2: 0x65, 3: 0x3A, 4: 6, 5: 0, 13: 0x9A, 14: 0x01}
 DOS_CIA |= {6: 0x20, 7: 0x4E, 15: 0x11}
